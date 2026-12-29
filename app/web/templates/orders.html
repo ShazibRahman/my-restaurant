@@ -5,6 +5,7 @@
      data-cart-key="cart:{{ table.id }}:{{ table.generation }}"
      data-request-key="order-request:{{ table.id }}:{{ table.generation }}">
   {% include "_flash.html" %}
+  {% if placed %}<div class="flash ok" role="status">Order placed — we'll bring it over.</div>{% endif %}
   <header class="table-head">
     <div>
       <p class="eyebrow">{{ table.name }}</p>
@@ -27,7 +28,7 @@
     <span>Table bill so far <span class="small" style="opacity:.7;">(cancelled orders excluded)</span></span>
     <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
       <strong>{{ currency_symbol }}{{ bill_total_cents | money }}</strong>
-      {% if orders %}
+      {% if has_billable_orders %}
       <a class="btn btn-outline btn-sm" href="/orders/receipt">Download table receipt</a>
       {% endif %}
     </div>
@@ -57,6 +58,10 @@
           <a class="btn btn-outline btn-sm" href="/orders/{{ order.id }}/receipt">Download receipt</a>
         </div>
       </div>
+
+      {% if order.staff_note %}
+      <div class="notice info staff-note"><strong>Note from staff:</strong> {{ order.staff_note }}</div>
+      {% endif %}
 
       <div class="order-lines">
         {% for line in order.lines %}
@@ -90,7 +95,8 @@
                 <button class="btn btn-danger btn-sm" type="submit"
                         formaction="/orders/{{ order.id }}/items/{{ line.item_id }}/delete"
                         formmethod="post" formnovalidate
-                        data-confirm="Remove {{ line.name }} from this order?">Delete</button>
+                        data-confirm="Remove {{ line.name }} from this order?"
+                        data-confirm-label="Remove item">Delete</button>
               </div>
             </div>
             {% endfor %}

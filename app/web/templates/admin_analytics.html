@@ -78,7 +78,11 @@
       </div>
       <span class="pill stone">Max {{ a.daily_max_label }}</span>
     </div>
+    {% if (a.daily_bars | map(attribute='height') | max) > 0 %}
     {{ bar_chart(a.daily_bars, a.daily_max_label, a) }}
+    {% else %}
+    <p class="muted">No sales in this period yet.</p>
+    {% endif %}
   </section>
   <section class="card panel chart-card">
     <div class="chart-head">
@@ -88,7 +92,11 @@
       </div>
       <span class="pill stone">Max {{ a.hourly_max_label }}</span>
     </div>
+    {% if (a.hourly_bars | map(attribute='height') | max) > 0 %}
     {{ bar_chart(a.hourly_bars, a.hourly_max_label, a) }}
+    {% else %}
+    <p class="muted">No sales on this day yet.</p>
+    {% endif %}
   </section>
 </div>
 

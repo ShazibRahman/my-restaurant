@@ -57,6 +57,13 @@ class AdminAuthAppTests(unittest.TestCase):
         self.assertEqual(r.headers["location"], "/admin/orders")
         self.assertEqual(c.get("/admin/orders").status_code, 200)
 
+    def test_failed_login_preserves_username(self):
+        c = self.client()
+        r = self.login(c, username="admin", password="wrongpass")
+        self.assertEqual(r.status_code, 401)
+        self.assertIn('value="admin"', r.text)
+        self.assertIn('aria-invalid="true"', r.text)
+
     def test_login_throttle_locks_account(self):
         c = self.client()
         for i in range(5):
@@ -225,6 +232,9 @@ class AdminAuthAppTests(unittest.TestCase):
                 os.environ["SECRET_KEY"] = "short"
                 with self.assertRaises(RuntimeError):
                     create_app(**kwargs)
+                os.environ["SECRET_KEY"] = "   "
+                blank_app = create_app(**kwargs)
+                blank_app.state.database.dispose()
                 os.environ["SECRET_KEY"] = "x" * 32
                 app = create_app(**kwargs)
                 app.state.database.dispose()

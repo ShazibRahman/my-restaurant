@@ -30,8 +30,8 @@
 
   <div class="card panel">
     <p class="eyebrow">Live preview</p>
-    <div class="preview-amount">{{ currency_symbol }}1250.00</div>
-    <p class="small muted" style="margin-top: 8px;">Dishes will show as {{ currency_symbol }}250.00 · {{ settings.currency_code }}</p>
+    <div class="preview-amount" id="currency-preview-amount">{{ currency_symbol }}1250.00</div>
+    <p class="small muted" id="currency-preview-line" style="margin-top: 8px;">Dishes will show as {{ currency_symbol }}250.00 · {{ settings.currency_code }}</p>
   </div>
 </div>
 
@@ -61,7 +61,8 @@
   <div class="card panel">
     <h2>Sign out everywhere</h2>
     <p class="hint">Invalidates every signed-in admin browser session, including this one. You will need to sign in again.</p>
-    <form method="post" action="{{ admin_base }}/logout-all" data-confirm="Sign out of every admin session on all devices?">
+    <form method="post" action="{{ admin_base }}/logout-all" data-confirm="Sign out of every admin session on all devices?"
+          data-confirm-label="Sign out">
       <button class="btn btn-danger" type="submit">Sign out all devices</button>
     </form>
   </div>

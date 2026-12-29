@@ -15,7 +15,8 @@ DEFAULT_GRACE_SECONDS = 3600
 
 
 def parse_cleanup_cron(value: str | None) -> str:
-    expression = (DEFAULT_CLEANUP_CRON if value is None else value).strip()
+    raw = DEFAULT_CLEANUP_CRON if value is None or not value.strip() else value
+    expression = raw.strip()
     if len(expression.split()) != 5 or not croniter.is_valid(expression):
         raise ValueError(
             "IMAGE_CLEANUP_CRON must be a valid 5-field cron expression (e.g. '0 3 * * *')."
@@ -98,5 +99,7 @@ def start_image_cleanup_scheduler(app) -> threading.Thread | None:
     app.state.image_cleanup_stop = stop
     if hasattr(app, "add_event_handler"):
         app.add_event_handler("shutdown", lambda: stop_image_cleanup_scheduler(app))
+    elif hasattr(app, "router") and hasattr(app.router, "add_event_handler"):
+        app.router.add_event_handler("shutdown", lambda: stop_image_cleanup_scheduler(app))
     thread.start()
     return thread

@@ -2,6 +2,27 @@
     document.querySelectorAll("[data-print-page]").forEach(function (btn) {
       btn.addEventListener("click", function () { window.print(); });
     });
+    const codeInput = document.getElementById("currency-code");
+    const symbolInput = document.getElementById("currency-symbol");
+    const previewAmount = document.getElementById("currency-preview-amount");
+    const previewLine = document.getElementById("currency-preview-line");
+    if (codeInput && symbolInput && previewAmount && previewLine) {
+      const updatePreview = function () {
+        const symbol = symbolInput.value;
+        const code = codeInput.value.trim().toUpperCase();
+        previewAmount.textContent = symbol + "1250.00";
+        previewLine.textContent = "Dishes will show as " + symbol + "250.00 · " + code;
+      };
+      codeInput.addEventListener("input", updatePreview);
+      symbolInput.addEventListener("input", updatePreview);
+    }
+    const flashErr = document.querySelector(".admin-main .flash.err");
+    const flashErrText = flashErr ? flashErr.textContent.toLowerCase() : "";
+    if (flashErr && (flashErrText.includes("credential") || flashErrText.includes("password"))) {
+      const passwordForm = document.querySelector('form[action$="/settings/password"]');
+      const field = passwordForm && passwordForm.querySelector("input");
+      if (field) field.focus();
+    }
     const bell = document.getElementById("notif-bell");
     const badge = document.getElementById("notif-badge");
     const panel = document.getElementById("notif-panel");
@@ -128,7 +149,7 @@
       const icon = document.createElement("span");
       icon.className = "toast-icon";
       icon.setAttribute("aria-hidden", "true");
-      icon.textContent = "🔔";
+      icon.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>';
       const text = document.createElement("div");
       text.className = "toast-text";
       const strong = document.createElement("strong");

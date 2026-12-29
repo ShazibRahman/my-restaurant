@@ -33,18 +33,20 @@ def admin_tables(request: Request, ctx: AdminCtx, tables: TableSvc):
 
 @router.post("/tables")
 def admin_table_create(request: Request, ctx: AdminCtx, tables: TableSvc, name: str = Form("")):
+    client_ip = request.client.host if request.client else "unknown"
     try:
         data = TableIn(name=name)
     except PydanticValidationError as exc:
-        logger.warning("table_create_rejected admin=%r error=%s",
-                       ctx.admin.username, first_validation_message(exc))
+        logger.warning("%s - table_create_rejected admin=%r error=%s",
+                       client_ip, ctx.admin.username, first_validation_message(exc))
         return redirect_to(admin_url(request, "/tables"), err=first_validation_message(exc))
     try:
         table_id = tables.create_table(data)
     except DomainValidationError as exc:
-        logger.warning("table_create_rejected admin=%r error=%s", ctx.admin.username, exc)
+        logger.warning("%s - table_create_rejected admin=%r error=%s",
+                       client_ip, ctx.admin.username, exc)
         return redirect_to(admin_url(request, "/tables"), err=str(exc))
-    logger.info("table_created table_id=%s admin=%r", table_id, ctx.admin.username)
+    logger.info("%s - table_created table_id=%s admin=%r", client_ip, table_id, ctx.admin.username)
     return redirect_to(admin_url(request, "/tables"), ok="Table added.")
 
 
@@ -52,13 +54,15 @@ def admin_table_create(request: Request, ctx: AdminCtx, tables: TableSvc, name: 
 def admin_table_reset_orderer(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                               return_to: str = Form(""), generation: str | None = Form(None)):
     target = safe_return_to(request, return_to)
+    client_ip = request.client.host if request.client else "unknown"
     try:
         tables.reset_orderer(table_id, expected_generation=parse_version(generation))
     except ConflictError as exc:
-        logger.warning("table_reset_orderer_rejected table_id=%s admin=%r error=%s",
-                       table_id, ctx.admin.username, exc)
+        logger.warning("%s - table_reset_orderer_rejected table_id=%s admin=%r error=%s",
+                       client_ip, table_id, ctx.admin.username, exc)
         return redirect_to(target, err=str(exc))
-    logger.info("table_orderer_reset table_id=%s admin=%r", table_id, ctx.admin.username)
+    logger.info("%s - table_orderer_reset table_id=%s admin=%r",
+                client_ip, table_id, ctx.admin.username)
     return redirect_to(target, ok="Table orderer reset.")
 
 
@@ -66,26 +70,29 @@ def admin_table_reset_orderer(request: Request, ctx: AdminCtx, table_id: int, ta
 def admin_table_close(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                       return_to: str = Form(""), generation: str | None = Form(None)):
     target = safe_return_to(request, return_to)
+    client_ip = request.client.host if request.client else "unknown"
     try:
         tables.close_table(table_id, expected_generation=parse_version(generation))
     except ConflictError as exc:
-        logger.warning("table_close_rejected table_id=%s admin=%r error=%s",
-                       table_id, ctx.admin.username, exc)
+        logger.warning("%s - table_close_rejected table_id=%s admin=%r error=%s",
+                       client_ip, table_id, ctx.admin.username, exc)
         return redirect_to(target, err=str(exc))
-    logger.info("table_closed table_id=%s admin=%r", table_id, ctx.admin.username)
+    logger.info("%s - table_closed table_id=%s admin=%r", client_ip, table_id, ctx.admin.username)
     return redirect_to(target, ok="Table closed for a new group.")
 
 
 @router.post("/tables/{table_id}/rotate-qr")
 def admin_table_rotate_qr(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                           generation: str | None = Form(None)):
+    client_ip = request.client.host if request.client else "unknown"
     try:
         tables.rotate_qr(table_id, expected_generation=parse_version(generation))
     except ConflictError as exc:
-        logger.warning("table_rotate_qr_rejected table_id=%s admin=%r error=%s",
-                       table_id, ctx.admin.username, exc)
+        logger.warning("%s - table_rotate_qr_rejected table_id=%s admin=%r error=%s",
+                       client_ip, table_id, ctx.admin.username, exc)
         return redirect_to(admin_url(request, "/tables"), err=str(exc))
-    logger.info("table_qr_rotated table_id=%s admin=%r", table_id, ctx.admin.username)
+    logger.info("%s - table_qr_rotated table_id=%s admin=%r",
+                client_ip, table_id, ctx.admin.username)
     return redirect_to(admin_url(request, "/tables"), ok="QR rotated — reprint this table's new QR.")
 
 

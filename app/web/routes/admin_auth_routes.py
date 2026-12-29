@@ -34,26 +34,28 @@ def login(request: Request, session: DbSession, auth: AdminAuthSvc,
     locked_for = request.app.state.login_throttle.locked_for(key)
     if locked_for > 0:
         logger.warning(
-            "login_blocked user=%r ip=%s retry_after=%s",
-            username.strip().lower() or "(blank)", client_ip, locked_for,
+            "%s - login_blocked user=%r retry_after=%s",
+            client_ip, username.strip().lower() or "(blank)", locked_for,
         )
         return render(request, session, "login.html", {
             "configured": configured,
+            "username": username,
             "login_error": f"Too many attempts. Please try again in {locked_for} seconds.",
         }, status_code=429)
     user = auth.start_session(username, password)
     if user is None:
         request.app.state.login_throttle.record_failure(key)
         logger.warning(
-            "login_failed user=%r ip=%s",
-            username.strip().lower() or "(blank)", client_ip,
+            "%s - login_failed user=%r",
+            client_ip, username.strip().lower() or "(blank)",
         )
         return render(request, session, "login.html", {
             "configured": configured,
+            "username": username,
             "login_error": "Wrong email or password.",
         }, status_code=401)
     request.app.state.login_throttle.record_success(key)
-    logger.info("login_succeeded user=%r ip=%s", user.username, client_ip)
+    logger.info("%s - login_succeeded user=%r", client_ip, user.username)
     response = RedirectResponse(admin_url(request, "/orders"), status_code=303)
     AdminSession.issue(request, response, user)
     return response
@@ -64,7 +66,7 @@ def logout(request: Request, session: DbSession, auth: AdminAuthSvc):
     admin = admin_session(request, session)
     if admin is not None:
         auth.bump_session_version(admin.id)
-        logger.info("logout user=%r ip=%s", admin.username, request.client.host if request.client else "unknown")
+        logger.info("%s - logout user=%r", request.client.host if request.client else "unknown", admin.username)
     response = RedirectResponse(admin_url(request, "/login"), status_code=303)
     AdminSession.clear(response)
     return response
@@ -73,7 +75,7 @@ def logout(request: Request, session: DbSession, auth: AdminAuthSvc):
 @router.post("/logout-all")
 def logout_all(request: Request, ctx: AdminCtx, auth: AdminAuthSvc):
     auth.bump_session_version(ctx.admin.id)
-    logger.info("logout_all user=%r ip=%s", ctx.admin.username, request.client.host if request.client else "unknown")
+    logger.info("%s - logout_all user=%r", request.client.host if request.client else "unknown", ctx.admin.username)
     response = RedirectResponse(admin_url(request, "/login"), status_code=303)
     AdminSession.clear(response)
     return response

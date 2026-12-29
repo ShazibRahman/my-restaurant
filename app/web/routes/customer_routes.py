@@ -103,6 +103,7 @@ def my_orders(request: Request, tables: TableSvc, orders: OrderSvc):
     return render(request, orders.session, "orders.html", {
         "orders": page.orders,
         "bill_total_cents": page.bill_total_cents,
+        "has_billable_orders": any(order.status != "cancelled" for order in page.orders),
         "table": table,
         "placed": request.query_params.get("placed") == "1",
         "viewer_is_orderer": table.orderer_session_id in (None, sess.sid),

@@ -85,16 +85,16 @@ def forgot_password(request: Request, session: DbSession, resets: PasswordResetS
     try:
         data = ForgotPasswordIn(email=email)
     except PydanticValidationError as exc:
-        logger.warning("password_reset_rejected stage=validation ip=%s", client_ip)
+        logger.warning("%s - password_reset_rejected stage=validation", client_ip)
         return redirect_to(admin_url(request, "/forgot-password"), err=first_validation_message(exc))
-    logger.info("password_reset_requested email=%r ip=%s", data.email, client_ip)
+    logger.info("%s - password_reset_requested email=%r", client_ip, data.email)
     retry_after = request.app.state.password_reset_limiter.check(
         f"{client_ip}|{data.email}", is_write=True
     )
     if retry_after:
         logger.warning(
-            "password_reset_rate_limited email=%r ip=%s retry_after=%s",
-            data.email, client_ip, retry_after,
+            "%s - password_reset_rate_limited email=%r retry_after=%s",
+            client_ip, data.email, retry_after,
         )
         response = render(request, session, "forgot_password.html", {
             "err": f"Too many attempts. Please try again in {retry_after} seconds.",
@@ -107,8 +107,8 @@ def forgot_password(request: Request, session: DbSession, resets: PasswordResetS
     if remaining == 0:
         result = resets.create_reset(data.email)
         if result is None:
-            logger.info("password_reset_skipped reason=no_matching_admin email=%r ip=%s",
-                        data.email, client_ip)
+            logger.info("%s - password_reset_skipped reason=no_matching_admin email=%r",
+                        client_ip, data.email)
             remaining = cooldown.remaining(cooldown_key)
         else:
             user, raw_token = result
@@ -117,11 +117,11 @@ def forgot_password(request: Request, session: DbSession, resets: PasswordResetS
             background_tasks.add_task(
                 _deliver_reset_email, request.app, user.username, reset_url, raw_token, cooldown_key
             )
-            logger.info("password_reset_email_queued to=%r ip=%s", user.username, client_ip)
+            logger.info("%s - password_reset_email_queued to=%r", client_ip, user.username)
             remaining = cooldown.remaining(cooldown_key)
     else:
-        logger.info("password_reset_cooldown_active email=%r ip=%s remaining=%s",
-                    data.email, client_ip, remaining)
+        logger.info("%s - password_reset_cooldown_active email=%r remaining=%s",
+                    client_ip, data.email, remaining)
     response = render(request, session, "forgot_password.html", {
         "ok": "If that email is registered, a password reset link has been sent.",
         "cooldown_remaining": remaining,
@@ -135,7 +135,7 @@ def reset_password_page(request: Request, session: DbSession, resets: PasswordRe
     _ensure_enabled(request)
     if not resets.validate_token(token):
         client_ip = request.client.host if request.client else "unknown"
-        logger.warning("password_reset_token_rejected stage=view ip=%s", client_ip)
+        logger.warning("%s - password_reset_token_rejected stage=view", client_ip)
         response = render(request, session, "reset_password.html", {
             "valid": False,
             "err": "This reset link is invalid or has expired.",
@@ -153,7 +153,7 @@ def reset_password(request: Request, session: DbSession, resets: PasswordResetSv
     try:
         data = PasswordResetIn(new_password=new_password, confirm_password=confirm_password)
     except PydanticValidationError as exc:
-        logger.warning("password_reset_rejected stage=form ip=%s", client_ip)
+        logger.warning("%s - password_reset_rejected stage=form", client_ip)
         response = render(request, session, "reset_password.html", {
             "valid": resets.validate_token(token),
             "token": token,
@@ -163,13 +163,13 @@ def reset_password(request: Request, session: DbSession, resets: PasswordResetSv
     try:
         updated = resets.reset_password(token, data.new_password)
     except DomainValidationError as exc:
-        logger.warning("password_reset_failed ip=%s error=%s", client_ip, exc)
+        logger.warning("%s - password_reset_failed error=%s", client_ip, exc)
         response = render(request, session, "reset_password.html", {
             "valid": False,
             "err": str(exc),
         }, status_code=400)
         return _no_store(response)
-    logger.info("password_reset_succeeded user=%r ip=%s", updated.username, client_ip)
+    logger.info("%s - password_reset_succeeded user=%r", client_ip, updated.username)
     return redirect_to(
         admin_url(request, "/login"),
         ok="Password reset. Sign in with your new password.",

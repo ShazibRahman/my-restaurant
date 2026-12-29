@@ -11,3 +11,4 @@ class CustomerOrderOut(OutModel):
     is_owner: bool
     can_edit_order: bool
     lines: list[OrderLineOut]
+    staff_note: str | None = None

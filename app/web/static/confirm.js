@@ -16,6 +16,11 @@
       (form && form.dataset && form.dataset.confirm) || "";
   }
 
+  function confirmLabel(form, submitter) {
+    return (submitter && submitter.dataset && submitter.dataset.confirmLabel) ||
+      (form && form.dataset && form.dataset.confirmLabel) || "";
+  }
+
   document.addEventListener("submit", function (event) {
     const form = event.target;
     const submitter = event.submitter || null;
@@ -26,6 +31,7 @@
     if (dialog.open) return;
     pending = { form: form, submitter: submitter, trigger: submitter || document.activeElement };
     messageEl.textContent = message;
+    okBtn.textContent = confirmLabel(form, submitter) || "Confirm";
     dialog.returnValue = "";
     dialog.showModal();
     cancelBtn.focus();

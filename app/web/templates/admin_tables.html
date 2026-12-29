@@ -40,18 +40,22 @@
       <div class="sub" style="margin-top: 4px;">Open orders: {{ t.open_order_count }} · Current bill {{ currency_symbol }}{{ t.active_total_cents | money }}</div>
     </div>
     <div class="table-actions">
+      {% if t.has_billable_orders %}
       <a class="btn btn-outline btn-sm" href="{{ admin_base }}/tables/{{ t.id }}/receipt" target="_blank" rel="noopener">Print table receipt</a>
+      {% endif %}
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/reset-orderer">
         <input type="hidden" name="generation" value="{{ t.generation }}">
         <button class="btn btn-outline btn-sm" type="submit">Reset orderer</button>
       </form>
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/close"
-            data-confirm="Close {{ t.name }} for a new group? Current phones will have to scan the QR again.">
+            data-confirm="Close {{ t.name }} for a new group? Current phones will have to scan the QR again."
+            data-confirm-label="Close table">
         <input type="hidden" name="generation" value="{{ t.generation }}">
         <button class="btn btn-outline btn-sm" type="submit" {% if t.open_order_count > 0 %}disabled title="Not served yet: {{ t.open_order_count }} open order{{ '' if t.open_order_count == 1 else 's' }} — mark served or cancel first"{% endif %}>Close table{% if t.open_order_count > 0 %} ({{ t.open_order_count }} unserved){% endif %}</button>
       </form>
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/rotate-qr"
-            data-confirm="Rotate the QR for {{ t.name }}? The old printed QR will stop working and must be reprinted.">
+            data-confirm="Rotate the QR for {{ t.name }}? The old printed QR will stop working and must be reprinted."
+            data-confirm-label="Rotate QR">
         <input type="hidden" name="generation" value="{{ t.generation }}">
         <button class="btn btn-danger btn-sm" type="submit">Rotate QR</button>
       </form>
