@@ -59,6 +59,19 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                 )
                 return _security_headers(PlainTextResponse("Request body too large.", status_code=413))
         client_ip = request.client.host if request.client else "unknown"
+        bot_blocker = getattr(request.app.state, "bot_blocker", None)
+        if bot_blocker is not None:
+            blocked_for = bot_blocker.blocked_for(client_ip)
+            if blocked_for:
+                logger.warning(
+                    "%s - bot_blocked method=%s path=%r retry_after=%s",
+                    client_ip, request.method, path, blocked_for,
+                )
+                return _security_headers(PlainTextResponse(
+                    "Too many requests — please wait a moment and try again.",
+                    status_code=429,
+                    headers={"Retry-After": str(blocked_for)},
+                ))
         if not (path.startswith("/static/") or path.startswith("/uploads/")):
             retry_after = request.app.state.request_limiter.check(
                 client_ip, is_write=request.method not in ("GET", "HEAD", "OPTIONS")
@@ -90,6 +103,18 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     )
                     return _security_headers(PlainTextResponse("Cross-site request blocked.", status_code=403))
         response = await call_next(request)
+        if response.status_code == 404 and bot_blocker is not None:
+            retry_after = bot_blocker.record_404(client_ip, path)
+            if retry_after:
+                logger.warning(
+                    "%s - bot_blocked method=%s path=%r retry_after=%s",
+                    client_ip, request.method, path, retry_after,
+                )
+                return _security_headers(PlainTextResponse(
+                    "Too many requests — please wait a moment and try again.",
+                    status_code=429,
+                    headers={"Retry-After": str(retry_after)},
+                ))
         if path.startswith("/static/") and path.endswith((".js", ".css")):
             response.headers["Cache-Control"] = "no-cache"
         return _security_headers(response)

@@ -18,7 +18,7 @@ from .backend.config import (
 from .backend.database import Database
 from .backend.emailing import build_email_sender_from_env
 from .backend.media import ImageStore
-from .backend.security import InMemoryResetCooldown, LoginThrottle, RequestLimiter
+from .backend.security import BotBlocker, InMemoryResetCooldown, LoginThrottle, RequestLimiter
 from .backend.services import AdminAuthService, NotificationService
 from .backend.services.admin_path_policy import AdminPathPolicy, router_prefixes
 from .web.dependencies import STATIC_DIR, templates_for
@@ -80,6 +80,11 @@ def create_app(
     resolved_admin_password = admin_password if admin_password is not None else os.environ.get("ADMIN_PASSWORD")
     app.state.login_throttle = LoginThrottle()
     app.state.request_limiter = RequestLimiter()
+    app.state.bot_blocker = BotBlocker(
+        threshold=int(os.environ.get("BOT_404_THRESHOLD", "15")),
+        window_seconds=int(os.environ.get("BOT_404_WINDOW", "300")),
+        ban_seconds=int(os.environ.get("BOT_404_BAN", "3600")),
+    )
     app.state.password_reset_limiter = RequestLimiter(limit=5, write_limit=5, window_seconds=900)
     app.state.reset_cooldown = (
         InMemoryResetCooldown(ttl_seconds=120)
