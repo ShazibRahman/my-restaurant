@@ -42,10 +42,15 @@ def landing(request: Request, tables: TableSvc, orders: OrderSvc):
 def scan_table(request: Request, token: str, tables: TableSvc, orders: OrderSvc):
     table = tables.get_by_token(token)
     if table is None:
+        logger.warning("qr_scan_invalid client=%s",
+                       request.client.host if request.client else "unknown")
         return render(
             request, orders.session, "error.html",
             {"message": "That QR code is not valid. Please ask staff for help."}, status_code=404,
         )
+    logger.info("table_scanned table_id=%s generation=%s client=%s",
+                table.id, table.generation,
+                request.client.host if request.client else "unknown")
     existing = customer_session(request)
     sid = existing.sid if existing is not None else secrets.token_hex(16)
     response = RedirectResponse("/menu", status_code=303)
@@ -72,11 +77,15 @@ def place_order(request: Request, tables: TableSvc, orders: OrderSvc, cart: str 
     try:
         parsed = CartOrderIn(items=cart, request_id=request_id)
     except PydanticValidationError as exc:
+        logger.warning("order_place_rejected table_id=%s generation=%s error=%s",
+                       table.id, table.generation, first_validation_message(exc))
         return redirect_to("/menu", err=first_validation_message(exc))
     try:
         orders.place_order(table.id, table.generation, sess.sid, parsed.items,
                            request_id=parsed.request_id)
     except (ConflictError, DomainValidationError) as exc:
+        logger.warning("order_place_rejected table_id=%s generation=%s error=%s",
+                       table.id, table.generation, exc)
         return redirect_to("/menu", err=str(exc))
     logger.info(
         "order_placed table_id=%s generation=%s client=%s",
@@ -122,12 +131,18 @@ def update_order_items(request: Request, order_id: int, tables: TableSvc, orders
     try:
         parsed = ItemsUpdateIn(items=form)
     except PydanticValidationError as exc:
+        logger.warning("customer_order_items_rejected order_id=%s table_id=%s error=%s",
+                       order_id, table.id, first_validation_message(exc))
         return redirect_to("/orders", err=first_validation_message(exc))
     try:
         orders.customer_update_items(order_id, table.id, table.generation, sess.sid, parsed.items,
                                      expected_version=parse_version(form.get("version")))
     except (ConflictError, DomainValidationError) as exc:
+        logger.warning("customer_order_items_rejected order_id=%s table_id=%s error=%s",
+                       order_id, table.id, exc)
         return redirect_to("/orders", err=str(exc))
+    logger.info("customer_order_items_updated order_id=%s table_id=%s",
+                order_id, table.id)
     return redirect_to("/orders", ok="Order updated.")
 
 
@@ -139,5 +154,9 @@ def delete_order_item(request: Request, order_id: int, item_id: int, tables: Tab
         orders.customer_delete_order_item(order_id, table.id, table.generation, sess.sid, item_id,
                                           expected_version=parse_version(version))
     except (ConflictError, DomainValidationError) as exc:
+        logger.warning("customer_order_item_delete_rejected order_id=%s item_id=%s table_id=%s error=%s",
+                       order_id, item_id, table.id, exc)
         return redirect_to("/orders", err=str(exc))
+    logger.info("customer_order_item_deleted order_id=%s item_id=%s table_id=%s",
+                order_id, item_id, table.id)
     return redirect_to("/orders", ok="Item removed.")

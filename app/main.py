@@ -214,11 +214,15 @@ def create_app(
     app.state.admin_path = resolved_admin_path
     with app.state.database.new_session() as session:
         auth_service = AdminAuthService(session)
-        auth_service.bootstrap_admin(
-            resolved_admin_username, resolved_admin_password,
-            reset=(os.environ.get("ADMIN_RESET_PASSWORD") == "1"),
+        reset_admin = os.environ.get("ADMIN_RESET_PASSWORD") == "1"
+        bootstrapped = auth_service.bootstrap_admin(
+            resolved_admin_username, resolved_admin_password, reset=reset_admin,
         )
-        auth_service.sync_admin_email(resolved_admin_username)
+        if bootstrapped is not None:
+            logger.info("admin_bootstrapped user=%r reset=%s", bootstrapped.username, reset_admin)
+        synced_admin = auth_service.sync_admin_email(resolved_admin_username)
+        if synced_admin is not None:
+            logger.info("admin_email_synced user=%r", synced_admin.username)
         NotificationService(session).ensure_initialized()
     logger.info(
         "app_started DB_PATH=%s UPLOAD_DIR=%s S3_BASE_URL=%s S3_BUCKET=%s S3_PREFIX=%s EMAIL_ENABLED=%s",
@@ -270,6 +274,11 @@ def create_app(
             except ValueError:
                 too_large = False
             if too_large:
+                logger.warning(
+                    "request_too_large client=%s method=%s path=%r content_length=%s",
+                    request.client.host if request.client else "unknown",
+                    request.method, path, content_length,
+                )
                 return _security_headers(PlainTextResponse("Request body too large.", status_code=413))
         client_ip = request.client.host if request.client else "unknown"
         if not (path.startswith("/static/") or path.startswith("/uploads/")):
@@ -305,6 +314,11 @@ def create_app(
 
     @app.exception_handler(CustomerAuthError)
     async def customer_auth_handler(request: Request, exc: CustomerAuthError):
+        logger.info(
+            "customer_auth_denied reason=%s method=%s path=%r client=%s",
+            exc.reason, request.method, request.url.path,
+            request.client.host if request.client else "unknown",
+        )
         if exc.reason == "login" and request.method in ("GET", "HEAD"):
             return RedirectResponse("/", status_code=303)
         message = ("This table sitting has ended — please scan the QR code on the table."
@@ -313,28 +327,61 @@ def create_app(
 
     @app.exception_handler(AdminAuthError)
     async def admin_auth_handler(request: Request, exc: AdminAuthError):
+        logger.warning(
+            "admin_auth_required method=%s path=%r client=%s",
+            request.method, request.url.path,
+            request.client.host if request.client else "unknown",
+        )
         if request.method in ("GET", "HEAD"):
             return RedirectResponse(request.app.state.admin_path + "/login", status_code=303)
         return PlainTextResponse("Admin authentication required", status_code=401)
 
     @app.exception_handler(NotFoundError)
     async def not_found_handler(request: Request, exc: NotFoundError):
+        logger.info(
+            "not_found method=%s path=%r client=%s detail=%s",
+            request.method, request.url.path,
+            request.client.host if request.client else "unknown", str(exc) or "Not found.",
+        )
         return _error_page(request, 404, str(exc) or "Not found.")
 
     @app.exception_handler(ForbiddenError)
     async def forbidden_handler(request: Request, exc: ForbiddenError):
+        logger.warning(
+            "forbidden method=%s path=%r client=%s detail=%s",
+            request.method, request.url.path,
+            request.client.host if request.client else "unknown", str(exc) or "Not allowed.",
+        )
         return _error_page(request, 403, str(exc) or "Not allowed.")
 
     @app.exception_handler(ConflictError)
     async def conflict_handler(request: Request, exc: ConflictError):
+        logger.info(
+            "conflict method=%s path=%r client=%s detail=%s",
+            request.method, request.url.path,
+            request.client.host if request.client else "unknown",
+            str(exc) or "That is not possible right now.",
+        )
         return _error_page(request, 409, str(exc) or "That is not possible right now.")
 
     @app.exception_handler(DomainValidationError)
     async def validation_handler(request: Request, exc: DomainValidationError):
+        logger.info(
+            "validation_failed method=%s path=%r client=%s detail=%s",
+            request.method, request.url.path,
+            request.client.host if request.client else "unknown", str(exc) or "Invalid input.",
+        )
         return _error_page(request, 400, str(exc) or "Invalid input.")
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        if exc.status_code >= 400:
+            log = logger.info if exc.status_code == 404 else logger.warning
+            log(
+                "http_error status=%s method=%s path=%r client=%s",
+                exc.status_code, request.method, request.url.path,
+                request.client.host if request.client else "unknown",
+            )
         if exc.status_code in (403, 404) and request.method in ("GET", "HEAD"):
             return _error_page(request, exc.status_code, str(exc.detail))
         return PlainTextResponse(str(exc.detail), status_code=exc.status_code)

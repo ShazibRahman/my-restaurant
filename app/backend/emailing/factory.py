@@ -40,7 +40,7 @@ def build_email_sender_from_env() -> EmailSender | None:
     if not (1 <= port <= 65535):
         logger.warning("email_disabled reason=invalid_port port=%r", values["SMTP_PORT"])
         return None
-    return SmtpEmailSender(
+    sender = SmtpEmailSender(
         host=values["SMTP_HOST"],
         port=port,
         username=values["SMTP_USERNAME"],
@@ -52,3 +52,5 @@ def build_email_sender_from_env() -> EmailSender | None:
         category_header=os.environ.get("EMAIL_CATEGORY_HEADER", "").strip(),
         category=os.environ.get("EMAIL_CATEGORY", "").strip(),
     )
+    logger.info("email_enabled backend=smtp host=%s port=%s", values["SMTP_HOST"], port)
+    return sender

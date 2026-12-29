@@ -169,6 +169,48 @@ class PasswordResetAppTests(unittest.TestCase):
         )
         self.assertEqual(client.get(f"/admin/reset-password?token={old_token}").status_code, 200)
 
+    def test_password_reset_flow_logs_events_without_token(self):
+        client = self.client()
+        with self.assertLogs("restaurant.auth", level="INFO") as logs:
+            token = self.request_token(client)
+            client.get(f"/admin/reset-password?token={token}")
+            client.post("/admin/forgot-password", data={"email": "owner@example.com"},
+                        follow_redirects=False)
+            ok = client.post("/admin/reset-password", data={
+                "token": token, "new_password": "newpass123", "confirm_password": "newpass123",
+            }, follow_redirects=False)
+        self.assertEqual(ok.status_code, 303)
+        output = "\n".join(logs.output)
+        for event in (
+            "password_reset_requested", "password_reset_email_queued",
+            "password_reset_email_sent", "password_reset_cooldown_active",
+            "password_reset_succeeded",
+        ):
+            self.assertIn(event, output)
+        self.assertNotIn(token, output)
+
+    def test_password_change_logs_events_without_passwords(self):
+        client = self.client()
+        self.assertEqual(self.login(client).status_code, 303)
+        with self.assertLogs("restaurant.auth", level="INFO") as logs:
+            bad = client.post("/admin/settings/password", data={
+                "current_password": "wrongpass123",
+                "new_password": "newpass123",
+                "confirm_password": "newpass123",
+            }, follow_redirects=False)
+            ok = client.post("/admin/settings/password", data={
+                "current_password": "s3cretpass",
+                "new_password": "newpass123",
+                "confirm_password": "newpass123",
+            }, follow_redirects=False)
+        self.assertEqual(bad.status_code, 303)
+        self.assertEqual(ok.status_code, 303)
+        output = "\n".join(logs.output)
+        self.assertIn("password_change_failed", output)
+        self.assertIn("password_changed", output)
+        self.assertNotIn("s3cretpass", output)
+        self.assertNotIn("newpass123", output)
+
     def test_payload_construction_failure_cleans_token_and_cooldown(self):
         client = self.client()
         original = self.app.state.templates.env.get_template
