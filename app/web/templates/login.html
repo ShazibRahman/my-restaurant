@@ -15,7 +15,7 @@
     <form method="post" action="{{ admin_base }}/login" style="display: grid; gap: 12px;">
       <div class="field">
         <label for="username">Email</label>
-        <input class="input" type="text" inputmode="email" id="username" name="username" autocomplete="username" required autofocus>
+        <input class="input" type="text" inputmode="email" id="username" name="username" value="{{ username or '' }}" autocomplete="username" required autofocus{% if login_error %} aria-invalid="true"{% endif %}>
       </div>
       <div class="field">
         <label for="password">Password</label>

@@ -1,7 +1,7 @@
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from ..models import Order
+from ..models import Order, OrderStaffNote
 
 
 class OrderRepository:
@@ -88,3 +88,19 @@ class OrderRepository:
             Order.status.in_(["placed", "preparing"]),
         ).order_by(Order.id.asc())
         return list(self.session.scalars(stmt).all())
+
+    def staff_notes_for_orders(self, order_ids: list[int]) -> dict[int, str]:
+        if not order_ids:
+            return {}
+        stmt = select(OrderStaffNote.order_id, OrderStaffNote.reason).where(
+            OrderStaffNote.order_id.in_(order_ids)
+        )
+        return {order_id: reason for order_id, reason in self.session.execute(stmt).all()}
+
+    def set_staff_note(self, order_id: int, reason: str, now: int) -> None:
+        note = self.session.get(OrderStaffNote, order_id)
+        if note is None:
+            self.session.add(OrderStaffNote(order_id=order_id, reason=reason, updated_at=now))
+        else:
+            note.reason = reason
+            note.updated_at = now

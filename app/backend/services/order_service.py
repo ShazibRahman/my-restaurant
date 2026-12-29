@@ -33,6 +33,20 @@ _DELETE_LAST_LINE_MESSAGE = (
 _EMPTY_ORDER_MESSAGE = "An order must keep at least one item. Ask staff to cancel it instead."
 _MAX_ITEMS = 50
 _MAX_ITEM_UPDATES = 10_000
+_MAX_STAFF_NOTE_LENGTH = 240
+
+
+def _clean_staff_reason(reason: str | None) -> str | None:
+    if reason is None:
+        return None
+    if not isinstance(reason, str):
+        raise DomainValidationError("Please enter a reason for the order change.")
+    clean = reason.strip()
+    if not clean:
+        raise DomainValidationError("Please enter a reason for the order change.")
+    if len(clean) > _MAX_STAFF_NOTE_LENGTH:
+        raise DomainValidationError("Reason must be at most 240 characters.")
+    return clean
 
 
 def _line_out(line: OrderItem) -> OrderLineOut:
@@ -129,6 +143,7 @@ class OrderService:
             return CustomerOrdersPageOut(orders=[], bill_total_cents=0)
         with self.session.begin():
             orders = self.orders.list_for_table_generation(table_id, generation, limit=100)
+            notes = self.orders.staff_notes_for_orders([order.id for order in orders])
             now = self._now()
             out_orders = []
             for order in orders:
@@ -141,6 +156,7 @@ class OrderService:
                         is_owner and customer_edit_block(order.status, order.created_at, now) is None
                     ),
                     lines=[_line_out(ln) for ln in order.lines],
+                    staff_note=notes.get(order.id),
                 ))
             return CustomerOrdersPageOut(
                 orders=out_orders,
@@ -260,20 +276,28 @@ class OrderService:
             self.session.flush()
 
     def admin_update_items(self, order_id: int, items: dict[int, int],
-                           *, expected_version: int | None = None) -> None:
+                           *, expected_version: int | None = None,
+                           reason: str | None = None) -> None:
         require_id(order_id, NotFoundError)
+        clean_reason = _clean_staff_reason(reason)
         with self.session.begin():
             order = self._admin_editable_order(order_id, expected_version)
             self._edit_lines(order, items, allow_new=True, min_qty=0)
+            if clean_reason is not None:
+                self.orders.set_staff_note(order.id, clean_reason, self._now())
             self.session.flush()
 
     def admin_delete_order_item(self, order_id: int, item_id: int,
-                                *, expected_version: int | None = None) -> None:
+                                *, expected_version: int | None = None,
+                                reason: str | None = None) -> None:
         require_id(order_id, NotFoundError)
         require_id(item_id, NotFoundError)
+        clean_reason = _clean_staff_reason(reason)
         with self.session.begin():
             order = self._admin_editable_order(order_id, expected_version)
             self._delete_line(order, item_id)
+            if clean_reason is not None:
+                self.orders.set_staff_note(order.id, clean_reason, self._now())
             self.session.flush()
 
     def get_receipt(self, order_id: int, *, table_id: int | None = None,

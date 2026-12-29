@@ -9,6 +9,7 @@ class TableOut(OutModel):
     orderer_session_id: str | None
     active_total_cents: int = 0
     open_order_count: int = 0
+    has_billable_orders: bool = False
 
     @property
     def orderer_locked(self) -> bool:

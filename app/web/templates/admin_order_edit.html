@@ -32,13 +32,19 @@
         <input type="number" name="item_{{ line.item_id }}" value="{{ line.qty }}" min="1" max="20" inputmode="numeric" aria-label="Quantity for {{ line.name }}">
         <button class="btn btn-danger btn-sm" type="submit"
                 formaction="{{ admin_base }}/orders/{{ order.id }}/items/{{ line.item_id }}/delete"
-                formmethod="post" formnovalidate
-                data-confirm="Delete {{ line.name }} from order #{{ order.id }}?">Delete</button>
+                formmethod="post"
+                data-confirm="Delete {{ line.name }} from order #{{ order.id }}?"
+                data-confirm-label="Delete item">Delete</button>
       </div>
     </div>
     {% else %}
     <p class="muted">This order has no editable lines.</p>
     {% endfor %}
+  </div>
+
+  <div class="field" style="margin-top: 16px;">
+    <label for="order-change-reason">Reason for change (shown to the customer)</label>
+    <input class="input" id="order-change-reason" name="reason" maxlength="240" required placeholder="e.g. Item unavailable — spoke with the table">
   </div>
 
   <div style="display: flex; gap: 10px; margin-top: 18px;">
@@ -72,7 +78,11 @@
       <label for="add-qty">Quantity</label>
       <input class="input" id="add-qty" name="qty" type="number" value="1" min="1" max="20" inputmode="numeric" required>
     </div>
-    <div class="field">
+    <div class="field" style="grid-column: 1 / -1;">
+      <label for="add-reason">Reason for change (shown to the customer)</label>
+      <input class="input" id="add-reason" name="reason" maxlength="240" required placeholder="e.g. Table asked to add a drink">
+    </div>
+    <div class="field" style="grid-column: 1 / -1;">
       <label>&nbsp;</label>
       <button class="btn" type="submit">Add to order</button>
     </div>

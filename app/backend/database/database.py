@@ -1,6 +1,8 @@
+import sqlite3
+import time
 from pathlib import Path
 
-from sqlalchemy import URL, create_engine, event, select
+from sqlalchemy import URL, create_engine, event, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -26,7 +28,16 @@ class Database:
             try:
                 cursor.execute("PRAGMA foreign_keys = ON")
                 cursor.execute("PRAGMA busy_timeout = 5000")
-                cursor.execute("PRAGMA journal_mode = WAL")
+                deadline = time.monotonic() + 5.0
+                while True:
+                    try:
+                        cursor.execute("PRAGMA journal_mode = WAL")
+                        break
+                    except sqlite3.OperationalError as exc:
+                        if ("locked" not in str(exc).lower() and "busy" not in str(exc).lower()) or \
+                                time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.02)
             finally:
                 cursor.close()
 
@@ -36,13 +47,14 @@ class Database:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
 
     def init_schema(self) -> None:
-        Base.metadata.create_all(self.engine)
-        with self.session_factory() as session, session.begin():
-            if session.scalars(select(Category.id)).first() is None:
-                session.add_all([
-                    Category(name="Main Dish", sort_order=0, is_active=True),
-                    Category(name="Side", sort_order=1, is_active=True),
-                    Category(name="Beverage", sort_order=2, is_active=True),
+        with self.engine.begin() as conn:
+            categories_existed = inspect(conn).has_table("categories")
+            Base.metadata.create_all(bind=conn)
+            if not categories_existed:
+                conn.execute(Category.__table__.insert(), [
+                    {"name": "Main Dish", "sort_order": 0, "is_active": True},
+                    {"name": "Side", "sort_order": 1, "is_active": True},
+                    {"name": "Beverage", "sort_order": 2, "is_active": True},
                 ])
 
     def new_session(self) -> Session:

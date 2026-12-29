@@ -58,7 +58,9 @@ class ImageCleanupTests(unittest.TestCase):
     def test_cron_parsing_and_next_run_time(self):
         self.assertEqual(parse_cleanup_cron("0 3 * * *"), "0 3 * * *")
         self.assertEqual(parse_cleanup_cron(None), "0 3 * * *")
-        for bad in ("", "not-a-cron", "* * *", "61 3 * * *",
+        self.assertEqual(parse_cleanup_cron(""), "0 3 * * *")
+        self.assertEqual(parse_cleanup_cron("   "), "0 3 * * *")
+        for bad in ("not-a-cron", "* * *", "61 3 * * *",
                     "0 3 * * * *", "0 0 3 * * *", "@daily"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 parse_cleanup_cron(bad)
@@ -201,6 +203,17 @@ class ImageCleanupTests(unittest.TestCase):
             "IMAGE_CLEANUP_ENABLED": "true", "IMAGE_CLEANUP_CRON": "bad cron",
         }, clear=False):
             self.assertIsNone(start_image_cleanup_scheduler(app))
+
+    def test_scheduler_blank_cron_uses_default(self):
+        app = types.SimpleNamespace(state=types.SimpleNamespace())
+        with mock.patch.dict("os.environ", {
+            "IMAGE_CLEANUP_ENABLED": "true", "IMAGE_CLEANUP_CRON": "   ",
+        }, clear=False):
+            thread = start_image_cleanup_scheduler(app)
+            try:
+                self.assertIsNotNone(thread)
+            finally:
+                stop_image_cleanup_scheduler(app)
 
     def test_scheduler_start_is_idempotent_and_stoppable(self):
         app = types.SimpleNamespace(state=types.SimpleNamespace())

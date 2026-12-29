@@ -6,6 +6,11 @@
   const cards = Array.from(document.querySelectorAll('[data-menu-item]'));
   let cart = {};
   try { cart = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { cart = {}; }
+  const cardIds = new Set(cards.map(card => card.dataset.itemId));
+  Object.keys(cart).forEach(id => {
+    if (!cardIds.has(id) || !(Number.isInteger(cart[id]) && cart[id] > 0)) delete cart[id];
+  });
+  try { localStorage.setItem(key, JSON.stringify(cart)); } catch (e) {}
 
   const requestIdPattern = /^[A-Za-z0-9_-]{16,64}$/;
   const requestIdInput = document.getElementById('order-request-id');
@@ -35,6 +40,9 @@
     return token;
   }
   let requestId = refreshRequestId(false);
+  if ((new URLSearchParams(window.location.search).get('err') || '').includes('already used')) {
+    requestId = refreshRequestId(true);
+  }
   window.addEventListener('pageshow', function (event) {
     if (event.persisted) requestId = refreshRequestId(true);
   });
@@ -43,7 +51,7 @@
     const clean = {};
     Object.keys(cart).forEach(k => { if (cart[k] > 0) clean[k] = cart[k]; });
     cart = clean;
-    localStorage.setItem(key, JSON.stringify(cart));
+    try { localStorage.setItem(key, JSON.stringify(cart)); } catch (e) {}
     render();
   }
   function render() {
@@ -54,6 +62,13 @@
       const id = card.dataset.itemId;
       const qty = cart[id] || 0;
       card.querySelector('[data-qty-display]').textContent = qty;
+      const decBtn = card.querySelector('[data-dec]');
+      const incBtn = card.querySelector('[data-inc]');
+      if (decBtn) decBtn.disabled = qty <= 0;
+      if (incBtn) {
+        incBtn.disabled = qty >= 20;
+        incBtn.title = qty >= 20 ? "Maximum 20 per item" : "";
+      }
       if (qty > 0) {
         const price = parseInt(card.dataset.priceCents, 10) || 0;
         totalCents += price * qty;
@@ -94,8 +109,15 @@
   });
   form.addEventListener('submit', function (e) {
     if (!Object.keys(cart).length) { e.preventDefault(); return; }
+    const btn = document.getElementById('place-order-btn');
+    if (btn && (btn.disabled || btn.dataset.locked)) { e.preventDefault(); return; }
     document.getElementById('cart-json').value = JSON.stringify(cart);
     if (requestIdInput) requestIdInput.value = requestId;
+    if (btn) {
+      btn.dataset.locked = '1';
+      btn.disabled = true;
+      btn.textContent = 'Placing…';
+    }
   });
   const btn = document.getElementById('place-order-btn');
   if (btn) btn.dataset.locked = btn.disabled ? '1' : '';

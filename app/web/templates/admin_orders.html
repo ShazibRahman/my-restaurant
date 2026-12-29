@@ -27,7 +27,8 @@
         <button class="btn btn-outline btn-sm" type="submit">Reset orderer</button>
       </form>
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/close"
-            data-confirm="Close {{ t.name }} for a new group? Current phones will need to scan the QR again.">
+            data-confirm="Close {{ t.name }} for a new group? Current phones will need to scan the QR again."
+            data-confirm-label="Close table">
         <input type="hidden" name="generation" value="{{ t.generation }}">
         <input type="hidden" name="return_to" value="{{ admin_base }}/orders">
         <button class="btn btn-outline btn-sm" type="submit" {% if t.open_order_count > 0 %}disabled title="Not served yet: {{ t.open_order_count }} open order{{ '' if t.open_order_count == 1 else 's' }} — mark served or cancel first"{% endif %}>Close table{% if t.open_order_count > 0 %} ({{ t.open_order_count }} unserved){% endif %}</button>
@@ -74,7 +75,7 @@
     <div class="ticket-actions">
       {% for target in order.next_statuses %}
       <form method="post" action="{{ admin_base }}/orders/{{ order.id }}/status"
-            {% if target == 'cancelled' %}data-confirm="Cancel order #{{ order.id }}?"{% endif %}>
+            {% if target == 'cancelled' %}data-confirm="Cancel order #{{ order.id }}?" data-confirm-label="Cancel order"{% endif %}>
         <input type="hidden" name="new_status" value="{{ target }}">
         <input type="hidden" name="version" value="{{ order.version }}">
         <button class="btn btn-sm {{ 'btn-outline' if target == 'preparing' else ('btn-danger' if target == 'cancelled' else '') }}" type="submit">
@@ -101,7 +102,7 @@
   {% for order in recent_finished %}
   <div class="recent-row">
     <strong>#{{ order.id }}</strong>
-    <span class="item-list">{{ order.table_name }} · {% for line in order.lines %}{{ line.qty }}× {{ line.name }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+    <span class="item-list" title="{{ order.table_name }} · {% for line in order.lines %}{{ line.qty }}× {{ line.name }}{% if not loop.last %}, {% endif %}{% endfor %}">{{ order.table_name }} · {% for line in order.lines %}{{ line.qty }}× {{ line.name }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
     <span class="status-col"><span class="pill {{ order.status }}">{{ order.status | capitalize }}</span></span>
     <span class="num">{{ currency_symbol }}{{ order.total_cents | money }}</span>
     <a class="small" href="{{ admin_base }}/orders/{{ order.id }}/receipt" target="_blank" rel="noopener">Print receipt</a>

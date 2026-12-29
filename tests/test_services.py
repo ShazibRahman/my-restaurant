@@ -393,6 +393,53 @@ class MenuServiceTests(ServiceTestBase):
         finally:
             db.dispose()
 
+    def test_concurrent_fresh_init_seeds_once(self):
+        path = self.db_path + ".race"
+        barrier = threading.Barrier(2)
+        errors = []
+        def initialize():
+            try:
+                db = Database(path)
+                try:
+                    barrier.wait(timeout=5)
+                    db.init_schema()
+                finally:
+                    db.dispose()
+            except Exception as exc:
+                errors.append(exc)
+        threads = [threading.Thread(target=initialize) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        check = Database(path)
+        try:
+            with check.new_session() as s:
+                self.assertEqual(len(MenuService(s).get_menu(include_hidden=True)), 3)
+        finally:
+            check.dispose()
+
+    def test_seed_empty_categories_stay_empty_after_reopen(self):
+        db = Database(self.db_path + ".empty")
+        try:
+            db.init_schema()
+            with db.new_session() as s:
+                menus = MenuService(s)
+                for cat in menus.get_menu(include_hidden=True):
+                    menus.delete_category(cat.id)
+                self.assertEqual(menus.get_menu(include_hidden=True), [])
+        finally:
+            db.dispose()
+        reopened = Database(self.db_path + ".empty")
+        try:
+            reopened.init_schema()
+            with reopened.new_session() as s:
+                self.assertEqual(MenuService(s).get_menu(include_hidden=True), [])
+        finally:
+            reopened.dispose()
+
     def test_category_and_item_crud_and_visibility(self):
         cats = self.menu_svc.get_menu(include_hidden=True)
         main_id, side_id = cats[0].id, cats[1].id
@@ -569,6 +616,30 @@ class OrderServiceTests(ServiceTestBase):
         self.assertEqual(listed.active_total_cents, 62000)
         self.assertEqual(listed.open_order_count, 1)
         self.assertTrue(listed.orderer_locked)
+
+    def test_free_order_table_keeps_billable_flag_for_receipt(self):
+        free_id = self.make_item("Freebie", "0.00", self.side_id)
+        oid = self._place({free_id: 1})
+        table = self.table_svc.list_tables()[0]
+        self.assertEqual(table.active_total_cents, 0)
+        self.assertTrue(table.has_billable_orders)
+        self.order_svc.set_status(oid, "cancelled")
+        self.assertFalse(self.table_svc.list_tables()[0].has_billable_orders)
+
+    def test_admin_order_change_reason_is_stored_and_shown_to_customer(self):
+        oid = self._place({self.biryani: 1, self.coke: 1})
+        with self.assertRaises(DomainValidationError):
+            self.order_svc.admin_update_items(oid, {self.biryani: 2}, reason="   ")
+        with self.assertRaises(DomainValidationError):
+            self.order_svc.admin_update_items(oid, {self.biryani: 2}, reason="x" * 241)
+        self.assertEqual(self._order(oid).lines[0].qty, 1)
+        self.order_svc.admin_update_items(oid, {self.biryani: 2}, reason="Table asked for extra")
+        page = self.order_svc.get_customer_orders(self.t_id, 1, "a" * 32)
+        self.assertEqual(page.orders[0].staff_note, "Table asked for extra")
+        self.order_svc.admin_delete_order_item(oid, self.coke, reason="Coke unavailable")
+        page = self.order_svc.get_customer_orders(self.t_id, 1, "a" * 32)
+        self.assertEqual(page.orders[0].staff_note, "Coke unavailable")
+        self.assertNotIn("Coke", {line.name for line in page.orders[0].lines})
 
     def test_optimistic_locking_rejects_stale_order_writes(self):
         oid = self._place({self.biryani: 1, self.coke: 2})

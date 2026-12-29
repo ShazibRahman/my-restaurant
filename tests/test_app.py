@@ -91,6 +91,19 @@ class CustomerAppTests(HttpBase):
         self.assertEqual(r.status_code, 303)
         self.assertEqual(r.headers["location"], "/menu")
 
+    def test_common_bot_paths_return_success(self):
+        c = self.client()
+        favicon = c.get("/favicon.ico", follow_redirects=False)
+        self.assertEqual(favicon.status_code, 307)
+        self.assertEqual(favicon.headers["location"], "/static/favicon.svg")
+        robots = c.get("/robots.txt")
+        self.assertEqual(robots.status_code, 200)
+        self.assertIn("Disallow: /t/", robots.text)
+        sitemap = c.get("/sitemap.xml")
+        self.assertEqual(sitemap.status_code, 200)
+        self.assertIn("application/xml", sitemap.headers["content-type"])
+        self.assertIn("<loc>http://testserver/</loc>", sitemap.text)
+
     def test_custom_confirm_dialog_replaces_browser_confirm(self):
         alice = self.scan()
         cart = {str(self.ids["biryani"]): 1}
@@ -648,7 +661,7 @@ class AdminAppTests(HttpBase):
 
         alice = self.scan()
         alice.post("/orders", data={"cart": json.dumps({str(self.ids["biryani"]): 1, str(self.ids["coke"]): 1})}, follow_redirects=False)
-        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "", f"item_{self.ids['coke']}": "1"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "", f"item_{self.ids['coke']}": "1", "reason": "cleanup"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertNotIn("err=", r.headers["location"])
         with self.app.state.database.new_session() as s:
@@ -748,9 +761,9 @@ class AdminAppTests(HttpBase):
         self.assertEqual(r.status_code, 303)
         self.assertIn("changed in another window", unquote_plus(r.headers["location"]))
         # update biryani qty; delete coke with its explicit Delete button endpoint
-        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "3", f"item_{self.ids['coke']}": "1", "version": "2"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "3", f"item_{self.ids['coke']}": "1", "version": "2", "reason": "Table asked"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
-        r = admin.post(f"/admin/orders/1/items/{self.ids['coke']}/delete", data={"version": "3"}, follow_redirects=False)
+        r = admin.post(f"/admin/orders/1/items/{self.ids['coke']}/delete", data={"version": "3", "reason": "Coke unavailable"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
@@ -759,11 +772,11 @@ class AdminAppTests(HttpBase):
             self.assertEqual({ln.item_id: ln.qty for ln in order.lines}, {self.ids["biryani"]: 3})
         self.assertEqual(admin.get("/admin/tables").text.count('name="generation" value="1"'), 3)
         # cannot delete the last remaining line
-        r = admin.post(f"/admin/orders/1/items/{self.ids['biryani']}/delete", follow_redirects=False)
+        r = admin.post(f"/admin/orders/1/items/{self.ids['biryani']}/delete", data={"reason": "test"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertIn("err=", r.headers["location"])
         # adding paneer via the add-item form works while placed/preparing
-        r = admin.post("/admin/orders/1/items/add", data={"item_id": str(self.ids["paneer"]), "qty": "1"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items/add", data={"item_id": str(self.ids["paneer"]), "qty": "1", "reason": "Added paneer"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
@@ -777,7 +790,7 @@ class AdminAppTests(HttpBase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("No longer on menu", r.text)
         self.assertIn(f'name="item_{self.ids["biryani"]}" value="3"', r.text)
-        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "3"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "3", "reason": "Keep orphan line"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService

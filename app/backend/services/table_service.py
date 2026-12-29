@@ -14,11 +14,13 @@ AUTO_RELEASE_AFTER_SECONDS = 60 * 60
 _OPEN_STATUSES = ("placed", "preparing")
 
 
-def table_out(table: DiningTable, totals: tuple[int, int] = (0, 0)) -> TableOut:
+def table_out(table: DiningTable, totals: tuple[int, int] = (0, 0),
+              *, has_billable_orders: bool = False) -> TableOut:
     return TableOut(
         id=table.id, name=table.name, qr_token=table.qr_token, generation=table.generation,
         orderer_session_id=table.orderer_session_id,
         active_total_cents=totals[0], open_order_count=totals[1],
+        has_billable_orders=has_billable_orders,
     )
 
 
@@ -38,7 +40,8 @@ def table_snapshot(table: DiningTable, orders: list, now: int) -> TableOut:
         return table_out(table)
     total = sum(o.total_cents for o in orders if o.status != "cancelled")
     open_count = sum(1 for o in orders if o.status in _OPEN_STATUSES)
-    return table_out(table, (total, open_count))
+    has_billable = any(o.status != "cancelled" for o in orders)
+    return table_out(table, (total, open_count), has_billable_orders=has_billable)
 
 
 class TableService:

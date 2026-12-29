@@ -6,6 +6,7 @@ import secrets
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
+from xml.sax.saxutils import escape
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
@@ -24,7 +25,12 @@ from .backend.exceptions import (
 )
 from .backend.emailing import build_email_sender_from_env
 from .backend.media import ImageStore, S3ImageService
-from .backend.security import InMemoryResetCooldown, LoginThrottle, RequestLimiter
+from .backend.security import (
+    InMemoryResetCooldown,
+    LoginThrottle,
+    RequestBodyLimitMiddleware,
+    RequestLimiter,
+)
 from .backend.services import AdminAuthService, NotificationService
 from .backend.services.admin_path_policy import AdminPathPolicy, router_prefixes
 from .web.dependencies import STATIC_DIR, render, templates_for
@@ -164,10 +170,9 @@ def create_app(
 
     if secret_key is not None:
         key = secret_key
-    elif os.environ.get("SECRET_KEY") is not None:
-        key = os.environ["SECRET_KEY"].encode("utf-8")
     else:
-        key = _load_or_create_secret(resolved_db)
+        env_secret = os.environ.get("SECRET_KEY", "").strip()
+        key = env_secret.encode("utf-8") if env_secret else _load_or_create_secret(resolved_db)
     if len(key) < 32:
         raise RuntimeError("SECRET_KEY must be at least 32 bytes.")
 
@@ -201,6 +206,7 @@ def create_app(
 
     app.state.database = Database(resolved_db)
     app.state.database.init_schema()
+    app.router.add_event_handler("shutdown", lambda: app.state.database.dispose())
     app.state.session_factory = app.state.database.session_factory
     admin_path_policy = AdminPathPolicy(
         app.state.database,
@@ -248,6 +254,8 @@ def create_app(
     ):
         app.include_router(router, prefix=resolved_admin_path)
 
+    app.add_middleware(RequestBodyLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
+
     img_src = " ".join(["'self'", "data:", *s3_origins])
 
     def _security_headers(response):
@@ -275,7 +283,7 @@ def create_app(
                 too_large = False
             if too_large:
                 logger.warning(
-                    "request_too_large client=%s method=%s path=%r content_length=%s",
+                    "%s - request_too_large method=%s path=%r content_length=%s",
                     request.client.host if request.client else "unknown",
                     request.method, path, content_length,
                 )
@@ -287,7 +295,7 @@ def create_app(
             )
             if retry_after:
                 logger.warning(
-                    "rate_limited client=%s method=%s path=%r retry_after=%s",
+                    "%s - rate_limited method=%s path=%r retry_after=%s",
                     client_ip, request.method, path, retry_after,
                 )
                 return _security_headers(PlainTextResponse(
@@ -301,11 +309,13 @@ def create_app(
                 origin_netloc = urlsplit(origin).netloc.lower()
                 if origin_netloc != request.url.netloc.lower():
                     logger.warning(
-                        "csrf_blocked client=%s method=%s path=%r origin=%r",
+                        "%s - csrf_blocked method=%s path=%r origin=%r",
                         client_ip, request.method, path, origin_netloc,
                     )
                     return _security_headers(PlainTextResponse("Cross-site request blocked.", status_code=403))
         response = await call_next(request)
+        if path.startswith("/static/") and path.endswith((".js", ".css")):
+            response.headers["Cache-Control"] = "no-cache"
         return _security_headers(response)
 
     def _error_page(request: Request, status_code: int, message: str):
@@ -315,9 +325,9 @@ def create_app(
     @app.exception_handler(CustomerAuthError)
     async def customer_auth_handler(request: Request, exc: CustomerAuthError):
         logger.info(
-            "customer_auth_denied reason=%s method=%s path=%r client=%s",
-            exc.reason, request.method, request.url.path,
+            "%s - customer_auth_denied reason=%s method=%s path=%r",
             request.client.host if request.client else "unknown",
+            exc.reason, request.method, request.url.path,
         )
         if exc.reason == "login" and request.method in ("GET", "HEAD"):
             return RedirectResponse("/", status_code=303)
@@ -328,9 +338,9 @@ def create_app(
     @app.exception_handler(AdminAuthError)
     async def admin_auth_handler(request: Request, exc: AdminAuthError):
         logger.warning(
-            "admin_auth_required method=%s path=%r client=%s",
-            request.method, request.url.path,
+            "%s - admin_auth_required method=%s path=%r",
             request.client.host if request.client else "unknown",
+            request.method, request.url.path,
         )
         if request.method in ("GET", "HEAD"):
             return RedirectResponse(request.app.state.admin_path + "/login", status_code=303)
@@ -339,27 +349,27 @@ def create_app(
     @app.exception_handler(NotFoundError)
     async def not_found_handler(request: Request, exc: NotFoundError):
         logger.info(
-            "not_found method=%s path=%r client=%s detail=%s",
-            request.method, request.url.path,
-            request.client.host if request.client else "unknown", str(exc) or "Not found.",
+            "%s - not_found method=%s path=%r detail=%s",
+            request.client.host if request.client else "unknown",
+            request.method, request.url.path, str(exc) or "Not found.",
         )
         return _error_page(request, 404, str(exc) or "Not found.")
 
     @app.exception_handler(ForbiddenError)
     async def forbidden_handler(request: Request, exc: ForbiddenError):
         logger.warning(
-            "forbidden method=%s path=%r client=%s detail=%s",
-            request.method, request.url.path,
-            request.client.host if request.client else "unknown", str(exc) or "Not allowed.",
+            "%s - forbidden method=%s path=%r detail=%s",
+            request.client.host if request.client else "unknown",
+            request.method, request.url.path, str(exc) or "Not allowed.",
         )
         return _error_page(request, 403, str(exc) or "Not allowed.")
 
     @app.exception_handler(ConflictError)
     async def conflict_handler(request: Request, exc: ConflictError):
         logger.info(
-            "conflict method=%s path=%r client=%s detail=%s",
-            request.method, request.url.path,
+            "%s - conflict method=%s path=%r detail=%s",
             request.client.host if request.client else "unknown",
+            request.method, request.url.path,
             str(exc) or "That is not possible right now.",
         )
         return _error_page(request, 409, str(exc) or "That is not possible right now.")
@@ -367,20 +377,38 @@ def create_app(
     @app.exception_handler(DomainValidationError)
     async def validation_handler(request: Request, exc: DomainValidationError):
         logger.info(
-            "validation_failed method=%s path=%r client=%s detail=%s",
-            request.method, request.url.path,
-            request.client.host if request.client else "unknown", str(exc) or "Invalid input.",
+            "%s - validation_failed method=%s path=%r detail=%s",
+            request.client.host if request.client else "unknown",
+            request.method, request.url.path, str(exc) or "Invalid input.",
         )
         return _error_page(request, 400, str(exc) or "Invalid input.")
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon():
+        return RedirectResponse("/static/favicon.svg", status_code=307)
+
+    @app.get("/robots.txt", include_in_schema=False)
+    async def robots_txt():
+        return PlainTextResponse("User-agent: *\nDisallow: /t/\n")
+
+    @app.get("/sitemap.xml", include_in_schema=False)
+    async def sitemap_xml(request: Request):
+        base = app.state.public_base_url or str(request.base_url).rstrip("/")
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            f"<url><loc>{escape(base + '/')}</loc></url></urlset>"
+        )
+        return PlainTextResponse(xml, media_type="application/xml")
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):
         if exc.status_code >= 400:
             log = logger.info if exc.status_code == 404 else logger.warning
             log(
-                "http_error status=%s method=%s path=%r client=%s",
-                exc.status_code, request.method, request.url.path,
+                "%s - http_error status=%s method=%s path=%r",
                 request.client.host if request.client else "unknown",
+                exc.status_code, request.method, request.url.path,
             )
         if exc.status_code in (403, 404) and request.method in ("GET", "HEAD"):
             return _error_page(request, exc.status_code, str(exc.detail))
