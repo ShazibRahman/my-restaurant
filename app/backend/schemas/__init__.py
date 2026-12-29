@@ -6,6 +6,7 @@ from .admin_notifications_out import AdminNotificationsOut
 from .analytics_day_out import AnalyticsDayOut
 from .analytics_out import AnalyticsOut
 from .admin_user_out import AdminUserOut, PasswordChangeIn
+from .forgot_password_in import ForgotPasswordIn
 from .best_seller_out import BestSellerOut
 from .cart_order_in import CartOrderIn
 from .chart_bar_out import ChartBarOut
@@ -19,6 +20,7 @@ from .menu_item_out import MenuItemOut
 from .order_line_out import OrderLineOut
 from .order_out import OrderOut
 from .out_model import OutModel
+from .password_reset_in import PasswordResetIn
 from .receipt_out import ReceiptOut
 from .settings_in import SettingsIn
 from .settings_out import SettingsOut
@@ -30,6 +32,6 @@ from .table_out import TableOut
 __all__ = [
     "AdminBoardOut", "AdminLiveOrderOut", "AdminLiveOut", "AdminNotificationOut", "AdminNotificationsOut", "AdminUserOut", "AnalyticsDayOut", "AnalyticsOut", "BestSellerOut", "CartOrderIn", "ChartBarOut", "CategoryIn", "CustomerOrderOut",
     "CustomerOrdersPageOut", "ItemIn", "ItemsUpdateIn", "MenuCategoryOut",
-    "MenuItemOut", "OrderLineOut", "OrderOut", "OutModel", "PasswordChangeIn", "ReceiptOut", "SettingsIn", "SettingsOut",
+    "MenuItemOut", "OrderLineOut", "OrderOut", "OutModel", "PasswordChangeIn", "PasswordResetIn", "ForgotPasswordIn", "ReceiptOut", "SettingsIn", "SettingsOut",
     "StatusIn", "TableIn", "TableOut", "TableReceiptOut",
 ]

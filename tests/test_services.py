@@ -170,7 +170,7 @@ class AnalyticsServiceTests(ServiceTestBase):
         noon = datetime.combine(today, dtime(12, 0))
         evening = datetime.combine(today, dtime(19, 0))
         yesterday = datetime.combine(today - timedelta(days=1), dtime(15, 0))
-        settings = SettingsOut(currency_code="INR", currency_symbol="₹", public_base_url="")
+        settings = SettingsOut(currency_code="INR", currency_symbol="₹")
 
         self._served({self.biryani: 2, self.coke: 1}, noon)        # 54000
         self._served({self.coke: 3}, evening)                     # 12000
@@ -231,7 +231,7 @@ class AnalyticsServiceTests(ServiceTestBase):
 
     def test_extreme_dates_fall_back_to_today(self):
         today = date.today()
-        settings = SettingsOut(currency_code="INR", currency_symbol="₹", public_base_url="")
+        settings = SettingsOut(currency_code="INR", currency_symbol="₹")
         for day, month in (("9999-12-25", None), ("0001-01-01", None), ("0001-01-20", None),
                            ("0001-01-20", "0001-01"), ("not-a-date", "9999-12")):
             with self.subTest(day=day, month=month):
@@ -264,6 +264,14 @@ class AdminAuthServiceTests(ServiceTestBase):
         self.assertEqual(login.session_version, 3)
         self.assertIsNone(svc.start_session("admin", "s3cretpass"))
 
+    def test_email_login_and_sync_legacy_admin(self):
+        svc = AdminAuthService(self.session)
+        created = svc.bootstrap_admin("Owner@Example.com", "s3cretpass")
+        self.assertEqual(created.username, "owner@example.com")
+        self.assertIsNotNone(svc.start_session("owner@example.com", "s3cretpass"))
+        self.assertIsNone(svc.sync_admin_email("not-an-email"))
+        self.assertEqual(svc.sync_admin_email("owner@example.com"), None)
+
     def test_reset_keeps_custom_username_without_explicit_username(self):
         svc = AdminAuthService(self.session)
         created = svc.bootstrap_admin("owner", "oldpass123")
@@ -273,6 +281,16 @@ class AdminAuthServiceTests(ServiceTestBase):
         self.assertIsNotNone(svc.start_session("owner", "newpass123"))
         with self.factory() as s:
             self.assertEqual(s.query(models.AdminUser).count(), 1)
+
+    def test_sync_admin_email_renames_single_legacy_admin(self):
+        svc = AdminAuthService(self.session)
+        created = svc.bootstrap_admin("legacy", "s3cretpass")
+        self.assertIsNone(svc.sync_admin_email("not-an-email"))
+        synced = svc.sync_admin_email("Owner@Example.com")
+        self.assertEqual((synced.id, synced.username, synced.session_version),
+                         (created.id, "owner@example.com", created.session_version))
+        self.assertIsNone(svc.start_session("legacy", "s3cretpass"))
+        self.assertIsNotNone(svc.start_session("owner@example.com", "s3cretpass"))
 
     def test_reset_updates_username_when_explicit(self):
         svc = AdminAuthService(self.session)
@@ -347,12 +365,10 @@ class SettingsServiceTests(ServiceTestBase):
     def test_defaults_inr_and_admin_update_persists(self):
         svc = SettingsService(self.session)
         s = svc.get_settings()
-        self.assertEqual((s.currency_code, s.currency_symbol, s.public_base_url), ("INR", "₹", ""))
-        svc.save_settings(SettingsIn(currency_code="usd", currency_symbol="$",
-                                     public_base_url="https://order.example.com/"))
+        self.assertEqual((s.currency_code, s.currency_symbol), ("INR", "₹"))
+        svc.save_settings(SettingsIn(currency_code="usd", currency_symbol="$"))
         saved = svc.get_settings()
-        self.assertEqual((saved.currency_code, saved.currency_symbol, saved.public_base_url),
-                         ("USD", "$", "https://order.example.com"))
+        self.assertEqual((saved.currency_code, saved.currency_symbol), ("USD", "$"))
         fresh = self.factory()
         try:
             self.assertEqual(SettingsService(fresh).get_settings().currency_symbol, "$")

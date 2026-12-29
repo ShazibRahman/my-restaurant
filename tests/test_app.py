@@ -931,17 +931,10 @@ class AdminAppTests(HttpBase):
         with tempfile.TemporaryDirectory() as other:
             app, _ = helpers.make_app(other, public_base_url="")
             ids = helpers.seed_menu_and_table(app)
-            admin = TestClient(app)
             phone = TestClient(app)
             https_client = TestClient(app, base_url="https://secure.example.com")
             try:
-                helpers.login_admin(admin)
-                r = admin.post("/admin/settings", data={
-                    "currency_code": "INR", "currency_symbol": "₹",
-                    "public_base_url": "https://order.example.com",
-                }, follow_redirects=False)
-                self.assertEqual(r.status_code, 303)
-                # plain http request must not receive Secure cookie even if public URL says https
+                # plain http request must not receive Secure cookie
                 r = phone.get(f"/t/{ids['qr_token']}", follow_redirects=False)
                 self.assertEqual(r.status_code, 303)
                 self.assertNotIn("secure", r.headers["set-cookie"].lower())
@@ -953,7 +946,6 @@ class AdminAppTests(HttpBase):
                 self.assertEqual(r.status_code, 303)
                 self.assertIn("secure", r.headers["set-cookie"].lower())
             finally:
-                admin.close()
                 phone.close()
                 https_client.close()
                 app.state.database.dispose()
@@ -995,6 +987,9 @@ class AdminAppTests(HttpBase):
                 for svg in svgs:
                     ET.fromstring(svg)
                 self.assertNotIn("PUBLIC_BASE_URL", c.get("/admin/tables").text)
+                settings_html = c.get("/admin/settings").text
+                self.assertNotIn("Server address for QR links", settings_html)
+                self.assertNotIn('name="public_base_url"', settings_html)
 
                 # default INR currency then change from admin settings
                 alice = TestClient(app)

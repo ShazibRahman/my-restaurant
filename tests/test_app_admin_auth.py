@@ -198,7 +198,7 @@ class AdminAuthAppTests(unittest.TestCase):
                     self.assertIn("₹", customer.get("/menu").text)  # warms any cache on worker B
                     helpers.login_admin(admin)
                     r = admin.post("/admin/settings", data={
-                        "currency_code": "USD", "currency_symbol": "$", "public_base_url": "",
+                        "currency_code": "USD", "currency_symbol": "$",
                     }, follow_redirects=False)
                     self.assertEqual(r.status_code, 303)
                     # worker B must see the updated currency immediately (no stale in-process cache)

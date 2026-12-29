@@ -6,11 +6,13 @@ from app.backend.schemas import (
     CartOrderIn,
     CategoryIn,
     CustomerOrderOut,
+    ForgotPasswordIn,
     ItemIn,
     ItemsUpdateIn,
     MenuCategoryOut,
     MenuItemOut,
     OrderLineOut,
+    PasswordResetIn,
     ReceiptOut,
     SettingsIn,
     StatusIn,
@@ -80,16 +82,30 @@ class SchemaTests(unittest.TestCase):
 
     def test_settings_in_defaults_inr_and_validates(self):
         s = SettingsIn()
-        self.assertEqual((s.currency_code, s.currency_symbol, s.public_base_url), ("INR", "₹", ""))
-        s2 = SettingsIn(currency_code=" usd ", currency_symbol=" $ ", public_base_url="https://order.example.com/")
-        self.assertEqual((s2.currency_code, s2.currency_symbol, s2.public_base_url), ("USD", "$", "https://order.example.com"))
+        self.assertEqual((s.currency_code, s.currency_symbol), ("INR", "₹"))
+        s2 = SettingsIn(currency_code=" usd ", currency_symbol=" $ ")
+        self.assertEqual((s2.currency_code, s2.currency_symbol), ("USD", "$"))
         for bad in (
             dict(currency_code=""), dict(currency_code="ABCD"), dict(currency_code="US1"),
             dict(currency_symbol=""), dict(currency_symbol="x" * 5),
-            dict(public_base_url="ftp://x"), dict(public_base_url="http://bad url"),
         ):
             with self.subTest(bad=bad), self.assertRaises(PydanticValidationError):
                 SettingsIn(**bad)
+
+    def test_forgot_and_reset_password_in(self):
+        self.assertEqual(ForgotPasswordIn(email=" Owner@Example.com ").email, "owner@example.com")
+        for bad in ("", "not-an-email", "a@b", "x" * 250 + "@example.com"):
+            with self.subTest(bad=bad), self.assertRaises(PydanticValidationError):
+                ForgotPasswordIn(email=bad)
+        valid = PasswordResetIn(new_password="newpass123", confirm_password="newpass123")
+        self.assertEqual(valid.new_password, "newpass123")
+        for kwargs in (
+            dict(new_password="short", confirm_password="short"),
+            dict(new_password="newpass123", confirm_password="otherpass1"),
+            dict(new_password="x" * 129, confirm_password="x" * 129),
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(PydanticValidationError):
+                PasswordResetIn(**kwargs)
 
     def test_table_and_status_in(self):
         self.assertEqual(TableIn(name="  Table 7 ").name, "Table 7")

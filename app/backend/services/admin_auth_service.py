@@ -1,15 +1,13 @@
-import re
 import time
 
 from sqlalchemy.orm import Session
 
 from ..exceptions import DomainValidationError, NotFoundError
 from ..models import AdminUser, MAX_ID
-from ..repositories import AdminUserRepository
+from ..repositories import AdminPasswordResetRepository, AdminUserRepository
 from ..schemas import AdminUserOut
+from ..schemas._validators import clean_admin_identity, is_email
 from ..security import PasswordHasher
-
-_USERNAME_RE = re.compile(r"[a-z0-9._-]{1,64}")
 
 
 class AdminAuthService:
@@ -22,12 +20,10 @@ class AdminAuthService:
 
     @staticmethod
     def _clean_username(username) -> str:
-        if not isinstance(username, str):
-            raise DomainValidationError("Username is required.")
-        cleaned = username.strip().lower()
-        if not _USERNAME_RE.fullmatch(cleaned):
-            raise DomainValidationError("Username must be 1–64 characters (letters, numbers, . _ -).")
-        return cleaned
+        try:
+            return clean_admin_identity(username)
+        except ValueError as exc:
+            raise DomainValidationError(str(exc)) from None
 
     @staticmethod
     def _dto(user: AdminUser) -> AdminUserOut:
@@ -69,6 +65,7 @@ class AdminAuthService:
                     user.password_hash = hashed
                     user.session_version = user.session_version + 1
                     user.is_active = True
+                    AdminPasswordResetRepository(self.session).delete_for_user(user.id)
                 self.session.flush()
                 return self._dto(user)
         self._policy(password)
@@ -82,6 +79,25 @@ class AdminAuthService:
                 created_at=int(time.time()), last_login_at=None,
             )
             self.users.add_user(user)
+            self.session.flush()
+            return self._dto(user)
+
+    def sync_admin_email(self, username) -> AdminUserOut | None:
+        if not isinstance(username, str):
+            return None
+        try:
+            clean = clean_admin_identity(username)
+        except ValueError:
+            return None
+        if not is_email(clean):
+            return None
+        with self.session.begin():
+            if self.users.count() != 1:
+                return None
+            user = self.users.get_first()
+            if user is None or user.username == clean:
+                return None
+            user.username = clean
             self.session.flush()
             return self._dto(user)
 
@@ -145,6 +161,7 @@ class AdminAuthService:
                 raise NotFoundError("Admin user not found.")
             user.password_hash = new_hash
             user.session_version = user.session_version + 1
+            AdminPasswordResetRepository(self.session).delete_for_user(user.id)
             self.session.flush()
             return self._dto(user)
 

@@ -4,6 +4,12 @@ import re
 from ..models import MAX_ID
 
 _REQUEST_ID_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
+_LEGACY_USERNAME_RE = re.compile(r"[a-z0-9._-]{1,64}")
+_EMAIL_RE = re.compile(
+    r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+"
+)
 
 
 def is_valid_id(value) -> bool:
@@ -93,3 +99,16 @@ def qty_map_from_form(value, prefix: str) -> dict[int, int]:
             raise ValueError("Quantity must be between 0 and 20.")
         result[item_id] = qty
     return result
+
+
+def is_email(value) -> bool:
+    return isinstance(value, str) and len(value) <= 254 and bool(_EMAIL_RE.fullmatch(value))
+
+
+def clean_admin_identity(value) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Enter a valid email address.")
+    cleaned = value.strip().lower()
+    if is_email(cleaned) or _LEGACY_USERNAME_RE.fullmatch(cleaned):
+        return cleaned
+    raise ValueError("Enter a valid email address.")

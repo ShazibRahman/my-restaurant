@@ -15,6 +15,7 @@ def make_app(tmpdir: str, **overrides):
         admin_password="s3cretpass", admin_username="admin", admin_path="/admin",
         public_base_url="http://testserver",
         s3_image_service=None,
+        email_sender=None,
     )
     params.update(overrides)
     return create_app(**params), Path(tmpdir)

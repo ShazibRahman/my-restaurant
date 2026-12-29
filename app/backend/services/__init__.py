@@ -8,11 +8,12 @@ from .image_cleanup import cleanup_orphan_images, start_image_cleanup_scheduler
 from .menu_service import MenuService
 from .notification_service import NotificationService
 from .order_service import OrderService
+from .password_reset_service import PasswordResetService
 from .settings_service import SettingsService
 from .table_service import TableService
 
 __all__ = [
     "AdminAuthService", "AdminBoardService", "AdminBoardView", "AdminPathPolicy", "AnalyticsService",
-    "MenuService", "NotificationService", "OrderService", "SettingsService", "TableService",
+    "MenuService", "NotificationService", "OrderService", "PasswordResetService", "SettingsService", "TableService",
     "build_admin_live", "cleanup_orphan_images", "router_prefixes", "start_image_cleanup_scheduler",
 ]

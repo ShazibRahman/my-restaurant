@@ -22,11 +22,6 @@
         <label for="currency-symbol">Symbol</label>
         <input class="input" id="currency-symbol" name="currency_symbol" value="{{ settings.currency_symbol }}" maxlength="4" required placeholder="₹">
       </div>
-      <div class="field wide">
-        <label for="public-base-url">Server address for QR links</label>
-        <input class="input" id="public-base-url" name="public_base_url" value="{{ settings.public_base_url }}" maxlength="200" placeholder="http://192.168.1.50:8000">
-        <span class="small muted">Your computer's Wi-Fi LAN address or domain — phones must be able to reach it. Leave empty to use this browser's current address.</span>
-      </div>
       <div class="wide">
         <button class="btn" type="submit">Save settings</button>
       </div>

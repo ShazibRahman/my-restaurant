@@ -8,13 +8,14 @@
     <h1>Staff sign in</h1>
     <p class="muted small" style="margin-bottom: 18px;">Manage orders, the menu and table QR codes.</p>
 
+    {% include "_flash.html" %}
     {% if login_error %}<div class="flash err" role="alert">{{ login_error }}</div>{% endif %}
 
     {% if configured %}
     <form method="post" action="{{ admin_base }}/login" style="display: grid; gap: 12px;">
       <div class="field">
-        <label for="username">Username</label>
-        <input class="input" type="text" id="username" name="username" autocomplete="username" required autofocus>
+        <label for="username">Email</label>
+        <input class="input" type="text" inputmode="email" id="username" name="username" autocomplete="username" required autofocus>
       </div>
       <div class="field">
         <label for="password">Password</label>
@@ -22,6 +23,9 @@
       </div>
       <button class="btn btn-block" type="submit">Sign in</button>
     </form>
+    {% if password_reset_enabled %}
+    <p class="small muted" style="margin-top: 14px;"><a href="{{ admin_base }}/forgot-password">Forgot password?</a></p>
+    {% endif %}
     {% else %}
     <div class="flash err">No admin account is configured. Set the <code>ADMIN_USERNAME</code> and <code>ADMIN_PASSWORD</code> environment variables, then restart the server.</div>
     {% endif %}

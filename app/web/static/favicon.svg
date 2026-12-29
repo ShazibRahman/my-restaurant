@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="My Restaurant">
+  <rect width="64" height="64" rx="14" fill="#221811"/>
+  <path d="M32 6 L40 24 L58 32 L40 40 L32 58 L24 40 L6 32 L24 24 Z" fill="#c96a3b" stroke="#e8cfa9" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M32 15 L38 26 L49 32 L38 38 L32 49 L26 38 L15 32 L26 26 Z" fill="#221811" stroke="#f4e5cc" stroke-width="2" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="4" fill="#e8cfa9"/>
+</svg>

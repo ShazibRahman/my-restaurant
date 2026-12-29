@@ -6,6 +6,8 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
+from .logging_redaction import RedactingFormatter
+
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 _ATTACHED_LOGGERS = ("", "uvicorn", "uvicorn.access")
@@ -102,7 +104,7 @@ def create_file_handler(
         retention_days=retention_days if retention_days is not None else _retention_env(),
     )
     handler.setLevel(level if level is not None else _level_env())
-    handler.setFormatter(logging.Formatter(_LOG_FORMAT, _DATE_FORMAT))
+    handler.setFormatter(RedactingFormatter(_LOG_FORMAT, _DATE_FORMAT))
     return handler
 
 

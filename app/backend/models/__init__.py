@@ -1,3 +1,4 @@
+from .admin_password_reset import AdminPasswordReset
 from .admin_user import AdminUser
 from .base import Base
 from .category import Category
@@ -9,6 +10,6 @@ from .order_status import OrderStatus
 from .setting import Setting
 
 __all__ = [
-    "AdminUser", "Base", "Category", "DiningTable", "MAX_ID", "MenuItem", "Order", "OrderItem",
+    "AdminPasswordReset", "AdminUser", "Base", "Category", "DiningTable", "MAX_ID", "MenuItem", "Order", "OrderItem",
     "OrderStatus", "Setting",
 ]

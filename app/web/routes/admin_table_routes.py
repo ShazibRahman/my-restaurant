@@ -22,10 +22,9 @@ router = APIRouter()
 
 @router.get("/tables")
 def admin_tables(request: Request, ctx: AdminCtx, tables: TableSvc):
-    base = ctx.settings.public_base_url or request.app.state.public_base_url
     return render_admin(request, ctx, "admin_tables.html", {
         "tables": tables.list_tables(),
-        "public_base_url": base,
+        "public_base_url": request.app.state.public_base_url,
     })
 
 
@@ -82,8 +81,7 @@ def admin_table_receipt(request: Request, ctx: AdminCtx, table_id: int, orders: 
 
 @router.get("/tables/qr")
 def admin_qr_sheet(request: Request, ctx: AdminCtx, tables: TableSvc):
-    base = (ctx.settings.public_base_url or request.app.state.public_base_url
-            or str(request.base_url).rstrip("/"))
+    base = request.app.state.public_base_url or str(request.base_url).rstrip("/")
     cards = []
     for table in tables.list_tables():
         url = f"{base}/t/{table.qr_token}"

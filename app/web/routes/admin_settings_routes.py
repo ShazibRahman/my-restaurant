@@ -42,11 +42,9 @@ def admin_password_change(request: Request, ctx: AdminCtx, auth: AdminAuthSvc,
 
 @router.post("/settings")
 def admin_settings_save(request: Request, ctx: AdminCtx, settings: SettingsSvc,
-                        currency_code: str = Form(""), currency_symbol: str = Form(""),
-                        public_base_url: str = Form("")):
+                        currency_code: str = Form(""), currency_symbol: str = Form("")):
     try:
-        data = SettingsIn(currency_code=currency_code, currency_symbol=currency_symbol,
-                          public_base_url=public_base_url)
+        data = SettingsIn(currency_code=currency_code, currency_symbol=currency_symbol)
     except PydanticValidationError as exc:
         return redirect_to(admin_url(request, "/settings"), err=first_validation_message(exc))
     settings.save_settings(data)

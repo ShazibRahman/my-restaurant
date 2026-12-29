@@ -22,6 +22,7 @@ from ..backend.services import (
     MenuService,
     NotificationService,
     OrderService,
+    PasswordResetService,
     SettingsService,
     TableService,
 )
@@ -98,6 +99,10 @@ def get_analytics_service(session: DbSession) -> AnalyticsService:
     return AnalyticsService(session)
 
 
+def get_password_reset_service(session: DbSession) -> PasswordResetService:
+    return PasswordResetService(session)
+
+
 def get_notification_service(session: DbSession) -> NotificationService:
     return NotificationService(session)
 
@@ -114,6 +119,7 @@ AdminBoardSvc = Annotated[AdminBoardService, Depends(get_admin_board_service)]
 SettingsSvc = Annotated[SettingsService, Depends(get_settings_service)]
 AdminAuthSvc = Annotated[AdminAuthService, Depends(get_admin_auth_service)]
 AnalyticsSvc = Annotated[AnalyticsService, Depends(get_analytics_service)]
+PasswordResetSvc = Annotated[PasswordResetService, Depends(get_password_reset_service)]
 
 
 def customer_session(request: Request) -> CustomerSessionData | None:
@@ -197,6 +203,7 @@ def _render(request: Request, session: Session, name: str, context: dict | None,
         "settings": settings,
         "currency_symbol": settings.currency_symbol,
         "image_url": request.app.state.image_store.url,
+        "password_reset_enabled": getattr(request.app.state, "email_sender", None) is not None,
     }
     ctx.update(context or {})
     return request.app.state.templates.TemplateResponse(request, name, ctx, status_code=status_code)

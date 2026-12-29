@@ -5,7 +5,7 @@ from app.backend.media import ReceiptPdfService, ReceiptStyle
 from app.backend.media.receipt_pdf_service import PAGE_WIDTH
 from app.backend.schemas import OrderLineOut, ReceiptOut, SettingsOut, TableReceiptOut
 
-SETTINGS = SettingsOut(currency_code="INR", currency_symbol="₹", public_base_url="")
+SETTINGS = SettingsOut(currency_code="INR", currency_symbol="₹")
 
 
 class ReceiptPdfTests(unittest.TestCase):

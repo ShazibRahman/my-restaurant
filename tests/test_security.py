@@ -136,7 +136,7 @@ class ThreadSafetyTests(unittest.TestCase):
             lines=[OrderLineOut(item_id=1, name="Biryani", unit_price_cents=25000, qty=1, line_total_cents=25000)],
             total_cents=25000,
         )
-        settings = SettingsOut(currency_code="INR", currency_symbol="₹", public_base_url="")
+        settings = SettingsOut(currency_code="INR", currency_symbol="₹")
         outputs = []
         errors = []
         lock = threading.Lock()

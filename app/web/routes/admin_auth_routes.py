@@ -50,7 +50,7 @@ def login(request: Request, session: DbSession, auth: AdminAuthSvc,
         )
         return render(request, session, "login.html", {
             "configured": configured,
-            "login_error": "Wrong username or password.",
+            "login_error": "Wrong email or password.",
         }, status_code=401)
     request.app.state.login_throttle.record_success(key)
     logger.info("login_succeeded user=%r ip=%s", user.username, client_ip)

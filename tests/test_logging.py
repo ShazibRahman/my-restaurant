@@ -43,6 +43,18 @@ class LoggingConfigTests(unittest.TestCase):
                 log.level = old_level
                 log.propagate = old_propagate
 
+    def test_password_reset_tokens_are_redacted_in_log_messages(self):
+        from app.logging_redaction import RedactingFormatter
+        formatter = RedactingFormatter("%(message)s")
+        record = logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            'GET /admin/reset-password?token=secret-token-123&x=1 HTTP/1.1',
+            (), None,
+        )
+        formatted = formatter.format(record)
+        self.assertNotIn("secret-token-123", formatted)
+        self.assertIn("token=[redacted]", formatted)
+
     def test_setup_logging_is_idempotent_and_captures_uvicorn(self):
         names = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
         snapshots = {}

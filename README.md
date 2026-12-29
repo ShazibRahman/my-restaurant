@@ -23,11 +23,11 @@ Required environment variables (see `.env.example` for all of them):
 | `DB_PATH` | SQLite database file, e.g. `data/restaurant.db` |
 | `UPLOAD_DIR` | Local image upload folder, e.g. `data/uploads` |
 | `LOG_DIR` | Log folder, e.g. `data/logs` |
-| `ADMIN_USERNAME` | Admin login name (default `admin`) |
+| `ADMIN_USERNAME` | Admin login email (legacy simple username still accepted; e.g. `admin@example.com`) |
 | `ADMIN_PASSWORD` | Admin password, minimum 8 characters (used to create the first admin) |
 | `PUBLIC_BASE_URL` | Base URL for QR links, e.g. `https://restaurant.example.com` or `http://localhost:8765` |
 
-Optional variables: `ADMIN_PATH` (fixed admin URL path; empty = random), `ADMIN_RESET_PASSWORD` (set to `1` once to reset the admin password, then unset), `SECRET_KEY` (cookie signing key ≥ 32 chars; empty = auto-generated in `data/secret.key`), `S3_BASE_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`, `S3_PUBLIC_BASE_URL`, `S3_PREFIX`, `LOG_LEVEL`, `LOG_RETENTION_DAYS`, `IMAGE_CLEANUP_ENABLED`, `IMAGE_CLEANUP_CRON`, `IMAGE_CLEANUP_GRACE_SECONDS`.
+Optional variables: `ADMIN_PATH` (fixed admin URL path; empty = random), `ADMIN_RESET_PASSWORD` (set to `1` once to reset the admin password, then unset), `SECRET_KEY` (cookie signing key ≥ 32 chars; empty = auto-generated in `data/secret.key`), `EMAIL_BACKEND` (`disabled` default or `smtp`), `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`, `SMTP_STARTTLS`, `SMTP_USE_SSL`, `EMAIL_CATEGORY_HEADER`, `EMAIL_CATEGORY`, `S3_BASE_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`, `S3_PUBLIC_BASE_URL`, `S3_PREFIX`, `LOG_LEVEL`, `LOG_RETENTION_DAYS`, `IMAGE_CLEANUP_ENABLED`, `IMAGE_CLEANUP_CRON`, `IMAGE_CLEANUP_GRACE_SECONDS`.
 
 ## Production service (this server)
 
@@ -55,6 +55,18 @@ The admin panel lives at a **random, unguessable path** generated on first run (
 - Security: failed logins lock that IP+username temporarily (5 failures → 5-minute lock), signed HttpOnly cookies carry a session version, and every request passes through an in-memory per-IP rate limiter (`429` with `Retry-After` when exceeded). Sign out and sign out all devices both revoke the server-side admin session version. Change the password in **Settings → Account security** (signs out other devices) or **Sign out all devices**.
 - Forgot the password? Restart once with `ADMIN_RESET_PASSWORD=1` and a new `ADMIN_PASSWORD` env value to reset it. Unset `ADMIN_RESET_PASSWORD` afterwards.
 
+### Admin email login & password reset
+
+- Set `ADMIN_USERNAME` to the admin email address. Existing single-admin installs are renamed to that email at startup without losing the password, data, or active sessions.
+- Forgot-password is disabled by default. Enable it with `EMAIL_BACKEND=smtp` plus the `SMTP_*` variables in `.env.example`; any standard SMTP provider works.
+- Provider-specific email analytics/category headers can be configured generically with `EMAIL_CATEGORY_HEADER` and `EMAIL_CATEGORY`; leave both empty to omit the header.
+- When email is disabled or `PUBLIC_BASE_URL` is missing/invalid, **Forgot password?** is hidden and all forgot/reset routes return 404.
+- When enabled, the emailed reset link expires after 30 minutes and is single-use. Failed/mismatched reset attempts do not consume the link or sign out sessions; requesting a new link keeps still-valid earlier links until one reset succeeds.
+- A successful reset updates the Argon2id hash, signs out all admin sessions, and revokes every reset token for that admin.
+- Reset emails include an inline PNG brand logo (embedded in the email, not loaded from an external URL) with a plain-text fallback. Reset links use the trusted `PUBLIC_BASE_URL`.
+- Reset requests have a **2-minute resend cooldown** per IP + email; the forgot-password page shows a live countdown and disables the button until it reaches 0. The cooldown is in-memory and resets on restart.
+- `ADMIN_RESET_PASSWORD=1` remains an emergency fallback and should be unset afterwards.
+
 ### Ordering from a phone
 
 Production QR links use `PUBLIC_BASE_URL=https://restaurant.example.com`.
@@ -63,7 +75,7 @@ For local Wi-Fi testing:
 
 1. Keep the server bound to `0.0.0.0` (not `127.0.0.1`).
 2. Find the computer's Wi-Fi IP, e.g. `hostname -I` → `192.168.0.191`.
-3. In **Settings → Server address for QR links**, enter `http://192.168.0.191:8765` and save (or set `PUBLIC_BASE_URL` before starting).
+3. Set `PUBLIC_BASE_URL=http://192.168.0.191:8765` in `.env` (or export it) and restart the app; QR links use that URL, falling back to the browser's request address when it is empty.
 4. In **Tables**, add tables, then open **QR codes** and print the sheet.
 5. On the phone (same Wi-Fi), scan the table QR — or open `http://192.168.0.191:8765/t/<table-token>` directly. The page opens that table's menu.
 
@@ -83,14 +95,14 @@ Server-rendered analytics dashboard (no external chart libraries):
 
 - **Orderer (concurrency-safe):** the first phone to place an order at a table becomes that table's orderer; the claim is atomic inside SQLite `BEGIN IMMEDIATE`, so simultaneous first orders from multiple phones yield exactly one winner and 403 Forbidden for the rest. Friends at the same table can browse the menu, veg-only filter and watch orders, but can't place or change anything (they see a clear view-only notice). Close table vs place-order races are serialized too: either the order lands first (close refused until served) or close bumps the sitting first (old sitting order gets 403).
 - **One-minute edit window:** the phone that placed an order can change quantities or delete items on that order for **one minute after placing** (while its status is Placed). After one minute — or as soon as staff start preparing — the order locks and the phone shows a simple notice to **get changes from the counter**. Non-orderer phones get the same counter message if they try to change anything. Food and drinks follow the same rule (no separate beverage feature).
-- **Admin:** the Orders board refreshes in the background every 5 seconds without interrupting typing, and shows a **bell with unread badge + notification list**, pop-up toasts (order #, table, total), a tab-title counter and a chime when a new order arrives. Use Start preparing → Mark served / Cancel, or Edit items (change quantities, Delete buttons per line, add-item form). Admin can edit prices, photos, availability and move items between categories in Menu.
+- **Admin:** the Orders board refreshes in the background every 10 seconds without interrupting typing, and shows a **bell with unread badge + notification list**, pop-up toasts (order #, table, total), a tab-title counter and a chime when a new order arrives. Use Start preparing → Mark served / Cancel, or Edit items (change quantities, Delete buttons per line, add-item form). Admin can edit prices, photos, availability and move items between categories in Menu.
 - **Price rule:** menu price edits never rewrite an order already placed — order lines keep their original snapshot price.
 - **Receipts (PDF for thermal/receipt printers):** 80 mm-wide PDF receipts with the bundled free Roboto font (Apache 2.0, supports ₹). Customers download a PDF receipt per order and a **merged table receipt PDF** combining every non-cancelled order of the current sitting. Staff open **Print receipt / Print table receipt** from the Orders/Tables pages — the PDF opens inline so you can print it to your local receipt printer (works even after orders are served; past-sitting orders stay individually printable by staff). PDFs show items, quantities, prices and totals only — no workflow status labels.
 - **Between groups:** mark orders served/cancelled, collect payment offline, then **Close table**. The same printed QR works for the next group; old phones are locked out. **Automatic table open:** if all orders in the current sitting are served (or cancelled) and the latest one was updated **at least 1 hour ago**, the table automatically marks itself **Open** as a fresh sitting — old phones get the ended-sitting message and the same QR starts clean for the next group, no staff action needed (checked lazily on QR scans/customer requests and every admin board poll). **Reset orderer** is only for the same group (e.g. orderer's phone died). **Rotate QR** invalidates a leaked printed QR.
 
 ## Money, photos & app settings
 
-- Default currency is **INR (₹)**; change code/symbol and QR server address in **Admin → Settings**.
+- Default currency is **INR (₹)**; change code/symbol in **Admin → Settings**.
 - Dish photos accept JPG, PNG, GIF or WebP up to 5 MB. When S3 storage is configured, the server validates the image bytes, center-crops it to two small JPEG sizes — **480×480** for customer menu cards and **160×160** for admin thumbnails — and uploads both to the bucket with a random filename. Metadata and EXIF are stripped during processing. Each upload is decoded once and processed through a **2-slot queue** (extra uploads wait). Without S3 variables, photos fall back to `data/uploads/` with generated filenames.
 
 ### S3 photo storage

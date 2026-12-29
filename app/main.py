@@ -22,8 +22,9 @@ from .backend.exceptions import (
     ForbiddenError,
     NotFoundError,
 )
+from .backend.emailing import build_email_sender_from_env
 from .backend.media import ImageStore, S3ImageService
-from .backend.security import LoginThrottle, RequestLimiter
+from .backend.security import InMemoryResetCooldown, LoginThrottle, RequestLimiter
 from .backend.services import AdminAuthService, NotificationService
 from .backend.services.admin_path_policy import AdminPathPolicy, router_prefixes
 from .web.dependencies import STATIC_DIR, render, templates_for
@@ -32,6 +33,7 @@ from .web.routes import (
     admin_auth_routes,
     admin_menu_routes,
     admin_order_routes,
+    admin_password_reset_routes,
     admin_settings_routes,
     admin_table_routes,
     customer_routes,
@@ -93,6 +95,33 @@ def _required_env(name: str) -> str:
     return value
 
 
+def _valid_public_base_url(value: str) -> bool:
+    if not value or any(char.isspace() for char in value):
+        return False
+    if any(char in '<>"\'' for char in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.query or parsed.fragment:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port is not None and not (1 <= port <= 65535):
+        return False
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]")
+    if any(char not in allowed for char in parsed.netloc) or parsed.netloc.endswith(":"):
+        return False
+    return True
+
+
 def _build_s3_image_service():
     endpoint = os.environ.get("S3_BASE_URL", "").strip()
     bucket = os.environ.get("S3_BUCKET", "").strip()
@@ -126,6 +155,8 @@ def create_app(
     admin_path: str | None = None,
     public_base_url: str | None = None,
     s3_image_service=_UNSET,
+    email_sender=_UNSET,
+    reset_cooldown=_UNSET,
 ) -> FastAPI:
     resolved_db = str(db_path if db_path is not None else _required_env("DB_PATH"))
     resolved_uploads = Path(upload_dir if upload_dir is not None else _required_env("UPLOAD_DIR"))
@@ -152,9 +183,20 @@ def create_app(
     resolved_admin_password = admin_password if admin_password is not None else os.environ.get("ADMIN_PASSWORD")
     app.state.login_throttle = LoginThrottle()
     app.state.request_limiter = RequestLimiter()
+    app.state.password_reset_limiter = RequestLimiter(limit=5, write_limit=5, window_seconds=900)
+    app.state.reset_cooldown = (
+        InMemoryResetCooldown(ttl_seconds=120)
+        if reset_cooldown is _UNSET or reset_cooldown is None
+        else reset_cooldown
+    )
     app.state.public_base_url = (
         public_base_url if public_base_url is not None else os.environ.get("PUBLIC_BASE_URL", "")
     ).rstrip("/")
+    resolved_email_sender = build_email_sender_from_env() if email_sender is _UNSET else email_sender
+    if resolved_email_sender is not None and not _valid_public_base_url(app.state.public_base_url):
+        logger.warning("email_disabled reason=invalid_public_base_url")
+        resolved_email_sender = None
+    app.state.email_sender = resolved_email_sender
     app.state.templates = templates_for()
 
     app.state.database = Database(resolved_db)
@@ -171,17 +213,20 @@ def create_app(
     )
     app.state.admin_path = resolved_admin_path
     with app.state.database.new_session() as session:
-        AdminAuthService(session).bootstrap_admin(
+        auth_service = AdminAuthService(session)
+        auth_service.bootstrap_admin(
             resolved_admin_username, resolved_admin_password,
             reset=(os.environ.get("ADMIN_RESET_PASSWORD") == "1"),
         )
+        auth_service.sync_admin_email(resolved_admin_username)
         NotificationService(session).ensure_initialized()
     logger.info(
-        "app_started DB_PATH=%s UPLOAD_DIR=%s S3_BASE_URL=%s S3_BUCKET=%s S3_PREFIX=%s",
+        "app_started DB_PATH=%s UPLOAD_DIR=%s S3_BASE_URL=%s S3_BUCKET=%s S3_PREFIX=%s EMAIL_ENABLED=%s",
         resolved_db, resolved_uploads,
         getattr(s3_service, "endpoint_url", None) or "none",
         getattr(s3_service, "bucket", None) or "local",
         getattr(s3_service, "prefix", "") or "",
+        app.state.email_sender is not None,
     )
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -190,6 +235,7 @@ def create_app(
     app.include_router(customer_routes.router)
     for router in (
         admin_auth_routes.router,
+        admin_password_reset_routes.router,
         admin_analytics_routes.router,
         admin_order_routes.router,
         admin_menu_routes.router,
