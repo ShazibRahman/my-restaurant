@@ -29,5 +29,5 @@ class PasswordChangeIn(BaseModel):
         if len(self.new_password) > 128:
             raise ValueError("New credential must be at most 128 characters.")
         if self.new_password != self.confirm_password:
-            raise ValueError("New credentials do not match.")
+            raise ValueError("New password and confirmation do not match.")
         return self

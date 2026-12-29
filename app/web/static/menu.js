@@ -40,7 +40,8 @@
     return token;
   }
   let requestId = refreshRequestId(false);
-  if ((new URLSearchParams(window.location.search).get('err') || '').includes('already used')) {
+  const err = new URLSearchParams(window.location.search).get('err') || '';
+  if (err.includes('already submitted') || err.includes('already used')) {
     requestId = refreshRequestId(true);
   }
   window.addEventListener('pageshow', function (event) {

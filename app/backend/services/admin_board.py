@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
+from ..database import immediate_begin
 from ..repositories import OrderRepository, SettingsRepository, TableRepository
 from ..schemas import AdminLiveOut
 from .admin_board_view import AdminBoardView
@@ -29,7 +30,7 @@ class AdminBoardService:
         return self._read(include_recent=False).live
 
     def _read(self, *, include_recent: bool) -> AdminBoardView:
-        with self.session.begin():
+        with immediate_begin(self.session):
             active_orders = [admin_order_out(o) for o in self.orders.list_active()]
             recent_finished = (
                 [admin_order_out(o) for o in self.orders.list_recent_finished(50)]

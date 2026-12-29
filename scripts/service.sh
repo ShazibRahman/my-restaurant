@@ -7,10 +7,11 @@ cd "$ROOT"
 PID_FILE="$ROOT/data/my-restaurant.pid"
 LOG_DIR="$ROOT/data/logs"
 STARTUP_LOG="$LOG_DIR/startup.log"
+PROXY_IPS="${FORWARDED_ALLOW_IPS:-10.10.10.1}"
 CMD=(
   "$ROOT/.venv/bin/uvicorn" main:app
   --host 0.0.0.0 --port 8765 --workers 1
-  --proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-10.10.10.1}"
+  --proxy-headers --forwarded-allow-ips="$PROXY_IPS"
 )
 
 process_cmdline() {
@@ -91,6 +92,11 @@ start() {
   if pid="$(running_pid)"; then
     echo "my-restaurant already running (pid $pid)"
     return 0
+  fi
+  printf '%s forwarded_allow_ips=%s\n' "$(date "+%Y-%m-%d %H:%M:%S")" "$PROXY_IPS" >> "$STARTUP_LOG"
+  if [ -z "${FORWARDED_ALLOW_IPS:-}" ]; then
+    printf '%s warning: FORWARDED_ALLOW_IPS is unset; using %s. Set it to your reverse proxy IP.\n' \
+      "$(date "+%Y-%m-%d %H:%M:%S")" "$PROXY_IPS" >> "$STARTUP_LOG"
   fi
   rm -f "$PID_FILE"
   setsid bash -c '

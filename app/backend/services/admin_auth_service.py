@@ -2,6 +2,7 @@ import time
 
 from sqlalchemy.orm import Session
 
+from ..database import immediate_begin
 from ..exceptions import DomainValidationError, NotFoundError
 from ..models import AdminUser, MAX_ID
 from ..repositories import AdminPasswordResetRepository, AdminUserRepository
@@ -50,7 +51,7 @@ class AdminAuthService:
             self._policy(password)
             clean = self._clean_username(username) if username is not None else None
             hashed = self._hasher.hash(password)
-            with self.session.begin():
+            with immediate_begin(self.session):
                 user = self.users.get_first()
                 now = int(time.time())
                 if user is None:
@@ -70,7 +71,7 @@ class AdminAuthService:
                 return self._dto(user)
         self._policy(password)
         hashed = self._hasher.hash(password)
-        with self.session.begin():
+        with immediate_begin(self.session):
             if self.users.count() > 0:
                 return None
             clean = self._clean_username(username if username is not None else "admin")
@@ -91,7 +92,7 @@ class AdminAuthService:
             return None
         if not is_email(clean):
             return None
-        with self.session.begin():
+        with immediate_begin(self.session):
             if self.users.count() != 1:
                 return None
             user = self.users.get_first()
@@ -121,7 +122,7 @@ class AdminAuthService:
         user_id = self._verified_user_id(username, password)
         if user_id is None:
             return None
-        with self.session.begin():
+        with immediate_begin(self.session):
             user = self.users.get_by_id(user_id)
             if user is None or not user.is_active:
                 return None
@@ -155,7 +156,7 @@ class AdminAuthService:
             raise DomainValidationError("Current password is incorrect.")
         self._policy(new_password)
         new_hash = self._hasher.hash(new_password)
-        with self.session.begin():
+        with immediate_begin(self.session):
             user = self.users.get_by_id(user_id)
             if user is None:
                 raise NotFoundError("Admin user not found.")
@@ -168,7 +169,7 @@ class AdminAuthService:
     def bump_session_version(self, user_id: int) -> int:
         if type(user_id) is not int or not (1 <= user_id <= MAX_ID):
             raise NotFoundError("Admin user not found.")
-        with self.session.begin():
+        with immediate_begin(self.session):
             user = self.users.get_by_id(user_id)
             if user is None:
                 raise NotFoundError("Admin user not found.")

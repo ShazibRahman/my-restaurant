@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
+from ..database import immediate_begin
 from ..exceptions import DomainValidationError
 from ..models import AdminPasswordReset, MAX_ID
 from ..repositories import AdminPasswordResetRepository, AdminUserRepository
@@ -44,7 +45,7 @@ class PasswordResetService:
         clean = email.strip().lower()
         if not is_email(clean):
             return None
-        with self.session.begin():
+        with immediate_begin(self.session):
             user = self.users.get_by_username(clean)
             if user is None or not user.is_active:
                 return None
@@ -62,7 +63,7 @@ class PasswordResetService:
     def delete_reset(self, raw_token: str) -> None:
         if not isinstance(raw_token, str) or not raw_token:
             return
-        with self.session.begin():
+        with immediate_begin(self.session):
             self.tokens.delete_by_hash(self._hash(raw_token))
 
     def validate_token(self, raw_token: str) -> bool:
@@ -83,7 +84,7 @@ class PasswordResetService:
         except ValueError as exc:
             raise DomainValidationError(str(exc)) from None
         new_hash = self._hasher.hash(new_password)
-        with self.session.begin():
+        with immediate_begin(self.session):
             now = self._now()
             row = self.tokens.get_by_hash(self._hash(raw_token))
             if row is None or row.expires_at <= now:

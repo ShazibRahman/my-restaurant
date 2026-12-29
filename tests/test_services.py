@@ -229,6 +229,33 @@ class AnalyticsServiceTests(ServiceTestBase):
         bad = AnalyticsService(self.session).get_analytics("not-a-date", "bad", settings)
         self.assertEqual(bad.selected_date, today.isoformat())
 
+    def test_best_sellers_group_by_item_id_and_keep_latest_name(self):
+        today = date.today()
+        noon = datetime.combine(today, dtime(12, 0))
+        settings = SettingsOut(currency_code="INR", currency_symbol="₹")
+        cats = {c.name: c.id for c in self.menu_svc.get_menu(include_hidden=True)}
+        same_name = self.make_item("Coke", "40.00", cats["Beverage"])
+
+        self._served({self.coke: 1}, noon)
+        self.menu_svc.save_item(ItemIn(
+            category_id=cats["Beverage"], name="Cola", description="desc", price="40.00",
+            is_veg=True, is_available=True,
+        ), item_id=self.coke)
+        self._served({self.coke: 2}, noon)
+
+        self._served({same_name: 1}, noon)
+        self.menu_svc.save_item(ItemIn(
+            category_id=cats["Beverage"], name="Coke", description="desc", price="50.00",
+            is_veg=True, is_available=True,
+        ), item_id=same_name)
+        self._served({same_name: 1}, noon)
+
+        an = AnalyticsService(self.session).get_analytics(today.isoformat(), today.strftime("%Y-%m"), settings)
+        by_name = {b.name: b for b in an.best_sellers_day}
+        self.assertEqual(by_name["Cola"].qty, 3)
+        self.assertEqual(by_name["Coke"].qty, 2)
+        self.assertEqual(len(an.best_sellers_day), 2)
+
     def test_extreme_dates_fall_back_to_today(self):
         today = date.today()
         settings = SettingsOut(currency_code="INR", currency_symbol="₹")
@@ -576,12 +603,12 @@ class OrderServiceTests(ServiceTestBase):
 
         with self.assertRaises(ConflictError) as ctx:
             self.order_svc.place_order(self.t_id, 1, sid, {self.biryani: 1}, request_id=rid)
-        self.assertIn("already used", str(ctx.exception))
+        self.assertIn("already submitted", str(ctx.exception))
         self.assertEqual(self._order(oid).model_dump(), before_order)
 
         with self.assertRaises(ConflictError) as ctx:
             self.order_svc.place_order(self.t_id, 1, "b" * 32, {self.coke: 1}, request_id=rid)
-        self.assertIn("already used", str(ctx.exception))
+        self.assertIn("already submitted", str(ctx.exception))
 
         t2 = self.table_svc.create_table(TableIn(name="Table 2"))
         with self.assertRaises(ConflictError):
@@ -711,7 +738,7 @@ class OrderServiceTests(ServiceTestBase):
         self.assertEqual({i.item_id for i in self._order(oid).lines}, {self.biryani})
         with self.assertRaises(DomainValidationError) as ctx_last:
             self.order_svc.customer_delete_order_item(oid, self.t_id, 1, "a" * 32, self.biryani)
-        self.assertIn("counter if you want to cancel it", str(ctx_last.exception))
+        self.assertIn("ask at the counter to cancel it instead", str(ctx_last.exception).lower())
         with self.assertRaises(NotFoundError):
             self.order_svc.customer_delete_order_item(oid, self.t_id, 1, "a" * 32, self.coke)
 
@@ -725,7 +752,7 @@ class OrderServiceTests(ServiceTestBase):
         # same-table non-owner gets view-only Forbidden
         with self.assertRaises(ForbiddenError) as ctxf:
             self.order_svc.customer_update_items(oid, self.t_id, 1, "z" * 32, {self.biryani: 3})
-        self.assertIn("only view orders", str(ctxf.exception))
+        self.assertIn("Only the phone that placed this order can change it", str(ctxf.exception))
         self.assertIn("counter", str(ctxf.exception))
         # wrong table / generation -> NotFound
         for t_id, gen in ((self.t_id + 999, 1), (self.t_id, 2), (10**30, 1)):
@@ -741,7 +768,7 @@ class OrderServiceTests(ServiceTestBase):
         ):
             with self.assertRaises(ConflictError) as ctx:
                 call()
-            self.assertIn("within one minute", str(ctx.exception))
+            self.assertIn("one minute after they're placed", str(ctx.exception))
             self.assertIn("counter", str(ctx.exception))
         page = self.order_svc.get_customer_orders(self.t_id, 1, "a" * 32)
         self.assertFalse(page.orders[0].can_edit_order)
@@ -764,7 +791,7 @@ class OrderServiceTests(ServiceTestBase):
         now[0] += 1
         with self.assertRaises(ConflictError) as ctx:
             order_svc.customer_update_items(oid, self.t_id, 1, "a" * 32, {self.coke: 3})
-        self.assertIn("within one minute", str(ctx.exception))
+        self.assertIn("one minute after they\'re placed", str(ctx.exception))
         order_svc.set_status(oid, "served")
         now[0] += 3599
         self.assertEqual(table_svc.list_tables()[0].generation, 1)
@@ -898,7 +925,7 @@ class OrderServiceTests(ServiceTestBase):
         before2 = self._order(oid2).model_dump()
         with self.assertRaises(DomainValidationError) as ctx_empty:
             self.order_svc.admin_update_items(oid2, {self.coke: 0})
-        self.assertIn("Ask staff to cancel it instead", str(ctx_empty.exception))
+        self.assertIn("ask at the counter to cancel it instead", str(ctx_empty.exception).lower())
         self.assertEqual(self._order(oid2).model_dump(), before2)
 
     def test_admin_delete_order_item_explicit(self):
@@ -911,7 +938,7 @@ class OrderServiceTests(ServiceTestBase):
             self.order_svc.admin_delete_order_item(oid, self.coke)
         with self.assertRaises(DomainValidationError) as ctx_last_admin:
             self.order_svc.admin_delete_order_item(oid, self.biryani)
-        self.assertIn("counter if you want to cancel it", str(ctx_last_admin.exception))
+        self.assertIn("ask at the counter to cancel it instead", str(ctx_last_admin.exception).lower())
         self.order_svc.set_status(oid, "served")
         with self.assertRaises(ConflictError):
             self.order_svc.admin_delete_order_item(oid, self.biryani)
@@ -1348,7 +1375,7 @@ class OrderServiceTests(ServiceTestBase):
         with self.assertRaises(ConflictError) as ctx:
             self.table_svc.close_table(self.t_id)
         self.assertIn(f"#{oid} (placed)", str(ctx.exception))
-        self.assertIn("not served", str(ctx.exception))
+        self.assertIn("not been served", str(ctx.exception))
         self.order_svc.set_status(oid, "preparing")
         with self.assertRaises(ConflictError) as ctx2:
             self.table_svc.close_table(self.t_id)

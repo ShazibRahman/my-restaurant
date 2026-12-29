@@ -1,3 +1,3 @@
-from .database import Database
+from .database import Database, immediate_begin
 
-__all__ = ["Database"]
+__all__ = ["Database", "immediate_begin"]

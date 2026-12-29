@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 
+from ..database import immediate_begin
 from ..exceptions import DomainValidationError, NotFoundError
 from ..media import ImageStore
 from ..models import Category, MenuItem
@@ -40,7 +41,7 @@ class MenuService:
     def save_category(self, data: CategoryIn, category_id: int | None = None) -> int:
         if not isinstance(data, CategoryIn):
             raise DomainValidationError("Invalid category data.")
-        with self.session.begin():
+        with immediate_begin(self.session):
             if category_id is None:
                 cat = Category(name=data.name, sort_order=data.sort_order, is_active=data.is_active)
                 self.menus.add_category(cat)
@@ -64,7 +65,7 @@ class MenuService:
 
     def delete_category(self, category_id: int) -> None:
         require_id(category_id, NotFoundError)
-        with self.session.begin():
+        with immediate_begin(self.session):
             cat = self.menus.get_category(category_id)
             if cat is None:
                 raise NotFoundError("Category not found.")
@@ -87,7 +88,7 @@ class MenuService:
         old_image: str | None = None
         effective_image: str | None = None
         try:
-            with self.session.begin():
+            with immediate_begin(self.session):
                 if self.menus.get_category(data.category_id) is None:
                     raise DomainValidationError("Category does not exist.")
                 if item_id is None:
@@ -129,7 +130,7 @@ class MenuService:
 
     def delete_item(self, item_id: int) -> None:
         require_id(item_id, NotFoundError)
-        with self.session.begin():
+        with immediate_begin(self.session):
             item = self.menus.get_item(item_id)
             if item is None:
                 raise NotFoundError("Menu item not found.")

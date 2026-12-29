@@ -1,5 +1,7 @@
 import sqlite3
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from sqlalchemy import URL, create_engine, event, inspect
@@ -7,6 +9,18 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..models import Base, Category
+
+_immediate = ContextVar("sqlite_immediate", default=False)
+
+
+@contextmanager
+def immediate_begin(session):
+    token = _immediate.set(True)
+    try:
+        with session.begin():
+            yield
+    finally:
+        _immediate.reset(token)
 
 
 class Database:
@@ -42,20 +56,24 @@ class Database:
                 cursor.close()
 
         @event.listens_for(self.engine, "begin")
-        def _begin_immediate(connection):
-            # Transaction-mode start so concurrent order writers serialize instead of upgrade-deadlocking.
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        def _begin_transaction(connection):
+            # Writes take the lock up front; reads stay deferred so they can run together.
+            connection.exec_driver_sql("BEGIN IMMEDIATE" if _immediate.get() else "BEGIN")
 
     def init_schema(self) -> None:
-        with self.engine.begin() as conn:
-            categories_existed = inspect(conn).has_table("categories")
-            Base.metadata.create_all(bind=conn)
-            if not categories_existed:
-                conn.execute(Category.__table__.insert(), [
-                    {"name": "Main Dish", "sort_order": 0, "is_active": True},
-                    {"name": "Side", "sort_order": 1, "is_active": True},
-                    {"name": "Beverage", "sort_order": 2, "is_active": True},
-                ])
+        token = _immediate.set(True)
+        try:
+            with self.engine.begin() as conn:
+                categories_existed = inspect(conn).has_table("categories")
+                Base.metadata.create_all(bind=conn)
+                if not categories_existed:
+                    conn.execute(Category.__table__.insert(), [
+                        {"name": "Main Dish", "sort_order": 0, "is_active": True},
+                        {"name": "Side", "sort_order": 1, "is_active": True},
+                        {"name": "Beverage", "sort_order": 2, "is_active": True},
+                    ])
+        finally:
+            _immediate.reset(token)
 
     def new_session(self) -> Session:
         return self.session_factory()

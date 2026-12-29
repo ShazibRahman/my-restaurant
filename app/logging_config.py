@@ -3,6 +3,7 @@
 import logging
 import os
 import re
+import threading
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -26,6 +27,7 @@ class DailyFileHandler(logging.Handler):
         self.retention_days = max(1, int(retention_days))
         self._day: date | None = None
         self._stream = None
+        self._lock = threading.Lock()
         self.baseFilename = str(self._path_for(date.today()))
 
     def _path_for(self, day: date) -> Path:
@@ -59,9 +61,10 @@ class DailyFileHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            self._switch_day(date.today())
-            self._stream.write(self.format(record) + "\n")
-            self._stream.flush()
+            with self._lock:
+                self._switch_day(date.today())
+                self._stream.write(self.format(record) + "\n")
+                self._stream.flush()
         except Exception:
             self.handleError(record)
 

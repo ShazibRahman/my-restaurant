@@ -3,6 +3,7 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
+from ..database import immediate_begin
 from ..exceptions import ConflictError, DomainValidationError, ForbiddenError, NotFoundError
 from ..models import Order, OrderItem
 from ..repositories import MenuRepository, OrderRepository, TableRepository
@@ -26,9 +27,9 @@ from .order_rules import (
     validate_item_dict,
 )
 
-_COUNTER_MESSAGE = "please get it changed from the counter."
+_COUNTER_MESSAGE = "please ask at the counter to change it."
 _DELETE_LAST_LINE_MESSAGE = (
-    "An order must keep at least one item. Please ask at the counter if you want to cancel it."
+    "An order must keep at least one item. Please ask at the counter to cancel it instead."
 )
 _EMPTY_ORDER_MESSAGE = "An order must keep at least one item. Ask staff to cancel it instead."
 _MAX_ITEMS = 50
@@ -87,20 +88,20 @@ class OrderService:
                     *, request_id: str | None = None) -> int:
         require_id(table_id, NotFoundError)
         if not isinstance(session_id, str) or not session_id:
-            raise DomainValidationError("Missing session.")
+            raise DomainValidationError("Please scan the QR code on your table to continue.")
         validate_item_dict(items, min_qty=1, allow_empty=False, max_len=_MAX_ITEMS)
         try:
             request_id = clean_request_id(request_id)
         except ValueError as exc:
             raise DomainValidationError(str(exc)) from None
         if not is_valid_id(generation):
-            raise ForbiddenError("This table sitting has ended — please scan the QR code on the table.")
-        with self.session.begin():
+            raise ForbiddenError("This table's sitting has ended — please scan the QR code on the table.")
+        with immediate_begin(self.session):
             table = self.tables.get_table(table_id)
             if table is None:
                 raise NotFoundError("Table not found.")
             if table.generation != generation:
-                raise ForbiddenError("This table sitting has ended — please scan the QR code on the table.")
+                raise ForbiddenError("This table's sitting has ended — please scan the QR code on the table.")
             if request_id is not None:
                 existing = self.orders.get_by_request_id(request_id)
                 if existing is not None:
@@ -111,12 +112,12 @@ class OrderService:
                             and existing.session_id == session_id and existing_items == items):
                         return existing.id
                     raise ConflictError(
-                        "This order request was already used. Please reload the menu and try again."
+                        "This order was already submitted. Please reload the menu and try again."
                     )
             if table.orderer_session_id is not None and table.orderer_session_id != session_id:
                 raise ForbiddenError(
                     "You can only view the menu and orders at this table — another phone is already ordering. "
-                    "Please ask your friend who placed the order to add items for you, or ask at the counter to free the table."
+                    "Please ask your friend who placed the order to add items for you, or ask at the counter to let your phone take over ordering."
                 )
             table.orderer_session_id = session_id
             menu_map = self.menus.list_items_by_ids(list(items.keys()))
@@ -177,8 +178,8 @@ class OrderService:
             raise NotFoundError("Order not found.")
         if order.session_id != session_id:
             raise ForbiddenError(
-                "You can only view orders at this table — only the phone that placed this order can change it. "
-                "Please ask your friend who ordered the meal to change it, or ask at the counter to free the table."
+                "Only the phone that placed this order can change it. "
+                "Please ask your friend who ordered to change it, or ask at the counter to let your phone take over ordering."
             )
         block = customer_edit_block(order.status, order.created_at, self._now())
         if block == "preparing":
@@ -187,7 +188,7 @@ class OrderService:
             raise ConflictError("This order can no longer be changed — " + _COUNTER_MESSAGE)
         if block == "window":
             raise ConflictError(
-                "Orders can only be changed within one minute of placing — " + _COUNTER_MESSAGE
+                "Orders can only be changed for one minute after they're placed — " + _COUNTER_MESSAGE
             )
         self._require_version(order, expected_version)
         return order
@@ -213,7 +214,7 @@ class OrderService:
         existing_ids = {ln.item_id for ln in order.lines if ln.item_id is not None}
         effective = {k: v for k, v in changes.items() if v > 0 or k in existing_ids}
         if sum(1 for v in effective.values() if v > 0) > _MAX_ITEMS:
-            raise DomainValidationError("At most 50 different items can be updated at once.")
+            raise DomainValidationError("You can update at most 50 different items at once.")
 
         new_ids = [k for k, v in effective.items() if v > 0 and k not in existing_ids]
         if new_ids and not allow_new:
@@ -236,7 +237,7 @@ class OrderService:
                 order.lines.append(OrderItem(item_id=k, name=m.name, unit_price_cents=m.price_cents, qty=v))
 
         if len(order.lines) < 1:
-            raise DomainValidationError(_EMPTY_ORDER_MESSAGE)
+            raise DomainValidationError("An order must keep at least one item. Please ask at the counter to cancel it instead.")
         if len(order.lines) > _MAX_ITEMS:
             raise DomainValidationError("This order already has 50 different items — please place a new order.")
         self._recalculate(order, self._now())
@@ -256,7 +257,7 @@ class OrderService:
         require_id(order_id, NotFoundError)
         if isinstance(items, dict) and any(type(v) is int and v == 0 for v in items.values()):
             raise DomainValidationError("Use the Delete button to remove an item from your order.")
-        with self.session.begin():
+        with immediate_begin(self.session):
             order = self._customer_editable_order(
                 order_id, table_id, generation, session_id, expected_version
             )
@@ -268,7 +269,7 @@ class OrderService:
                                    *, expected_version: int | None = None) -> None:
         require_id(order_id, NotFoundError)
         require_id(item_id, NotFoundError)
-        with self.session.begin():
+        with immediate_begin(self.session):
             order = self._customer_editable_order(
                 order_id, table_id, generation, session_id, expected_version
             )
@@ -280,7 +281,7 @@ class OrderService:
                            reason: str | None = None) -> None:
         require_id(order_id, NotFoundError)
         clean_reason = _clean_staff_reason(reason)
-        with self.session.begin():
+        with immediate_begin(self.session):
             order = self._admin_editable_order(order_id, expected_version)
             self._edit_lines(order, items, allow_new=True, min_qty=0)
             if clean_reason is not None:
@@ -293,7 +294,7 @@ class OrderService:
         require_id(order_id, NotFoundError)
         require_id(item_id, NotFoundError)
         clean_reason = _clean_staff_reason(reason)
-        with self.session.begin():
+        with immediate_begin(self.session):
             order = self._admin_editable_order(order_id, expected_version)
             self._delete_line(order, item_id)
             if clean_reason is not None:
@@ -346,12 +347,12 @@ class OrderService:
         require_id(order_id, NotFoundError)
         if not isinstance(new_status, str) or new_status not in ALLOWED_TRANSITIONS:
             raise DomainValidationError("Unknown order status.")
-        with self.session.begin():
+        with immediate_begin(self.session):
             order = self.orders.get_order(order_id)
             if order is None:
                 raise NotFoundError("Order not found.")
             if new_status not in ALLOWED_TRANSITIONS[order.status]:
-                raise ConflictError(f"Cannot change an order from '{order.status}' to '{new_status}'.")
+                raise ConflictError(f"Cannot change order status from '{order.status}' to '{new_status}'.")
             self._require_version(order, expected_version)
             order.status = new_status
             order.version += 1

@@ -49,20 +49,22 @@ class AnalyticsService:
         self.orders = OrderRepository(session)
 
     def _best_sellers(self, orders, limit: int = 5) -> list[BestSellerOut]:
-        totals: dict[str, dict] = {}
+        totals: dict[object, dict] = {}
         for order in orders:
             for line in order.lines:
-                row = totals.setdefault(line.name, {"qty": 0, "revenue": 0})
+                key = line.item_id if line.item_id is not None else f"name:{line.name}"
+                row = totals.setdefault(key, {"name": line.name, "qty": 0, "revenue": 0})
+                row["name"] = line.name
                 row["qty"] += line.qty
                 row["revenue"] += line.unit_price_cents * line.qty
         total_revenue = sum(r["revenue"] for r in totals.values())
-        ranked = sorted(totals.items(), key=lambda kv: (-kv[1]["qty"], -kv[1]["revenue"], kv[0]))
+        ranked = sorted(totals.values(), key=lambda data: (-data["qty"], -data["revenue"], data["name"]))
         return [
             BestSellerOut(
-                name=name, qty=data["qty"], revenue_cents=data["revenue"],
+                name=data["name"], qty=data["qty"], revenue_cents=data["revenue"],
                 share_pct=round(data["revenue"] * 100.0 / total_revenue, 1) if total_revenue else 0.0,
             )
-            for name, data in ranked[:limit]
+            for data in ranked[:limit]
         ]
 
     def _build_bars(self, items: list[tuple[str, int, str, bool]], settings: SettingsOut) -> tuple[list[ChartBarOut], str]:
