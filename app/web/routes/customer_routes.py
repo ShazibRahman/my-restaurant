@@ -1,0 +1,143 @@
+"""Customer-facing HTTP routes."""
+
+import logging
+import secrets
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import RedirectResponse
+from pydantic import ValidationError as PydanticValidationError
+
+from ...backend.exceptions import ConflictError, DomainValidationError
+from ...backend.schemas import CartOrderIn, ItemsUpdateIn
+from ..dependencies import (
+    MenuSvc,
+    OrderSvc,
+    SettingsSvc,
+    TableSvc,
+    customer_session,
+    first_validation_message,
+    form_dict,
+    order_receipt_pdf_response,
+    parse_version,
+    redirect_to,
+    render,
+    require_customer,
+    table_receipt_pdf_response,
+)
+from ..customer_session import CustomerSession
+
+router = APIRouter()
+logger = logging.getLogger("restaurant.orders")
+
+
+@router.get("/")
+def landing(request: Request, tables: TableSvc, orders: OrderSvc):
+    sess = customer_session(request)
+    if sess is not None and tables.get_current(sess.table_id, sess.generation) is not None:
+        return RedirectResponse("/menu", status_code=303)
+    return render(request, orders.session, "landing.html")
+
+
+@router.get("/t/{token}")
+def scan_table(request: Request, token: str, tables: TableSvc, orders: OrderSvc):
+    table = tables.get_by_token(token)
+    if table is None:
+        return render(
+            request, orders.session, "error.html",
+            {"message": "That QR code is not valid. Please ask staff for help."}, status_code=404,
+        )
+    existing = customer_session(request)
+    sid = existing.sid if existing is not None else secrets.token_hex(16)
+    response = RedirectResponse("/menu", status_code=303)
+    CustomerSession.issue(request, response, sid, table.id, table.generation)
+    return response
+
+
+@router.get("/menu")
+def menu(request: Request, tables: TableSvc, menus: MenuSvc, orders: OrderSvc):
+    sess, table = require_customer(request, tables)
+    page = orders.get_customer_orders(table.id, table.generation, sess.sid)
+    return render(request, orders.session, "menu.html", {
+        "menu": menus.get_menu(include_hidden=False),
+        "table": table,
+        "is_orderer": table.orderer_session_id in (None, sess.sid),
+        "table_has_orders": bool(page.orders),
+    })
+
+
+@router.post("/orders")
+def place_order(request: Request, tables: TableSvc, orders: OrderSvc, cart: str = Form(...),
+                request_id: str = Form("")):
+    sess, table = require_customer(request, tables)
+    try:
+        parsed = CartOrderIn(items=cart, request_id=request_id)
+    except PydanticValidationError as exc:
+        return redirect_to("/menu", err=first_validation_message(exc))
+    try:
+        orders.place_order(table.id, table.generation, sess.sid, parsed.items,
+                           request_id=parsed.request_id)
+    except (ConflictError, DomainValidationError) as exc:
+        return redirect_to("/menu", err=str(exc))
+    logger.info(
+        "order_placed table_id=%s generation=%s client=%s",
+        table.id, table.generation, request.client.host if request.client else "unknown",
+    )
+    return redirect_to("/orders", placed="1")
+
+
+@router.get("/orders")
+def my_orders(request: Request, tables: TableSvc, orders: OrderSvc):
+    sess, table = require_customer(request, tables)
+    page = orders.get_customer_orders(table.id, table.generation, sess.sid)
+    if not page.orders:
+        return redirect_to("/menu", info="No orders yet for this table. Add items and place an order first.")
+    return render(request, orders.session, "orders.html", {
+        "orders": page.orders,
+        "bill_total_cents": page.bill_total_cents,
+        "table": table,
+        "placed": request.query_params.get("placed") == "1",
+        "viewer_is_orderer": table.orderer_session_id in (None, sess.sid),
+    })
+
+
+@router.get("/orders/receipt")
+def download_table_receipt(request: Request, tables: TableSvc, orders: OrderSvc, settings: SettingsSvc):
+    _sess, table = require_customer(request, tables)
+    receipt = orders.get_table_receipt(table.id, table.generation)
+    return table_receipt_pdf_response(receipt, settings.get_settings())
+
+
+@router.get("/orders/{order_id}/receipt")
+def download_receipt(request: Request, order_id: int, tables: TableSvc, orders: OrderSvc,
+                     settings: SettingsSvc):
+    _sess, table = require_customer(request, tables)
+    receipt = orders.get_receipt(order_id, table_id=table.id, generation=table.generation)
+    return order_receipt_pdf_response(receipt, settings.get_settings())
+
+
+@router.post("/orders/{order_id}/items")
+def update_order_items(request: Request, order_id: int, tables: TableSvc, orders: OrderSvc,
+                       form: dict = Depends(form_dict)):
+    sess, table = require_customer(request, tables)
+    try:
+        parsed = ItemsUpdateIn(items=form)
+    except PydanticValidationError as exc:
+        return redirect_to("/orders", err=first_validation_message(exc))
+    try:
+        orders.customer_update_items(order_id, table.id, table.generation, sess.sid, parsed.items,
+                                     expected_version=parse_version(form.get("version")))
+    except (ConflictError, DomainValidationError) as exc:
+        return redirect_to("/orders", err=str(exc))
+    return redirect_to("/orders", ok="Order updated.")
+
+
+@router.post("/orders/{order_id}/items/{item_id}/delete")
+def delete_order_item(request: Request, order_id: int, item_id: int, tables: TableSvc, orders: OrderSvc,
+                      version: str | None = Form(None)):
+    sess, table = require_customer(request, tables)
+    try:
+        orders.customer_delete_order_item(order_id, table.id, table.generation, sess.sid, item_id,
+                                          expected_version=parse_version(version))
+    except (ConflictError, DomainValidationError) as exc:
+        return redirect_to("/orders", err=str(exc))
+    return redirect_to("/orders", ok="Item removed.")

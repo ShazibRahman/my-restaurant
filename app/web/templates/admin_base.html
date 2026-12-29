@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Admin · My Restaurant{% endblock %}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/money.js"></script>
+</head>
+<body data-currency-symbol="{{ currency_symbol }}" data-admin-base="{{ admin_base }}">
+  <div class="admin-shell">
+    <aside class="sidebar">
+      <a class="brand" href="{{ admin_base }}/orders">
+        <span class="brand-mark">M</span>
+        <span>
+          <span class="brand-name">My Restaurant</span>
+          <span class="brand-sub">Service desk</span>
+        </span>
+      </a>
+      <nav class="side-nav" aria-label="Admin">
+        <a href="{{ admin_base }}/orders" class="{% if request.url.path.startswith(admin_base ~ '/orders') %}active{% endif %}">Orders <span class="nav-count" id="orders-nav-count" hidden>0</span></a>
+        <a href="{{ admin_base }}/analytics" class="{% if request.url.path.startswith(admin_base ~ '/analytics') %}active{% endif %}">Reports</a>
+        <a href="{{ admin_base }}/menu" class="{% if request.url.path.startswith(admin_base ~ '/menu') %}active{% endif %}">Menu</a>
+        <a href="{{ admin_base }}/tables" class="{% if request.url.path.startswith(admin_base ~ '/tables') and not request.url.path.endswith('/qr') %}active{% endif %}">Tables</a>
+        <a href="{{ admin_base }}/tables/qr" class="{% if request.url.path.endswith('/qr') %}active{% endif %}">QR codes</a>
+        <a href="{{ admin_base }}/settings" class="{% if request.url.path.startswith(admin_base ~ '/settings') %}active{% endif %}">Settings</a>
+      </nav>
+      <div class="side-foot">
+        <span class="who">Signed in as {{ admin_username or "admin" }}</span>
+        <form method="post" action="{{ admin_base }}/logout"><button type="submit">Sign out</button></form>
+      </div>
+    </aside>
+    <main class="admin-main">
+      {% include "_flash.html" %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <div class="notif-widget" id="notif-widget">
+    <button type="button" class="notif-bell" id="notif-bell" aria-label="Order notifications" aria-haspopup="true" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+        <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+      </svg>
+      <span class="notif-badge" id="notif-badge" hidden>0</span>
+    </button>
+    <div class="notif-panel" id="notif-panel" hidden>
+      <div class="notif-panel-head">
+        <strong>Notifications</strong>
+        <button type="button" class="notif-sound" id="notif-sound" aria-pressed="true">Sound on</button>
+      </div>
+      <div class="notif-list" id="notif-list">
+        <p class="notif-empty">No new orders yet.</p>
+      </div>
+    </div>
+  </div>
+  <div id="notif-toasts" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
+
+  {% include "_confirm_dialog.html" %}
+  <script src="/static/confirm.js"></script>
+  <script src="/static/admin.js"></script>
+</body>
+</html>

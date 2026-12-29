@@ -1,0 +1,82 @@
+{% extends "admin_base.html" %}
+{% block title %}Edit order #{{ order.id }} · Admin{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">{{ order.table_name }} · Order #{{ order.id }}</p>
+    <h1>Edit items</h1>
+    <p class="sub">Change quantities or delete a line; add more items below. Prices on a placed order stay locked to what the customer agreed to.</p>
+  </div>
+  <a class="btn btn-outline" href="{{ admin_base }}/orders">← Back to orders</a>
+</div>
+
+{% if not order.can_edit %}
+<div class="card panel">
+  <p class="muted">Order is {{ order.status }} and can no longer be edited.</p>
+</div>
+{% else %}
+<form method="post" action="{{ admin_base }}/orders/{{ order.id }}/items" class="card panel">
+  <input type="hidden" name="version" value="{{ order.version }}">
+  <h2>Order lines</h2>
+  <p class="hint">Change a quantity and press Save quantities. Use Delete to remove a line (an order must keep at least one item).</p>
+
+  <div class="edit-lines">
+    {% for line in order.lines if line.item_id is not none %}
+    <div class="edit-line">
+      <div>
+        <strong>{{ line.name }}</strong>
+        {% if line.item_id not in menu_ids %}<span class="pill stone">No longer on menu</span>{% endif %}
+        <div class="meta">{{ currency_symbol }}{{ line.unit_price_cents | money }} each · line total {{ currency_symbol }}{{ line.line_total_cents | money }}</div>
+      </div>
+      <div class="line-controls">
+        <input type="number" name="item_{{ line.item_id }}" value="{{ line.qty }}" min="1" max="20" inputmode="numeric" aria-label="Quantity for {{ line.name }}">
+        <button class="btn btn-danger btn-sm" type="submit"
+                formaction="{{ admin_base }}/orders/{{ order.id }}/items/{{ line.item_id }}/delete"
+                formmethod="post" formnovalidate
+                data-confirm="Delete {{ line.name }} from order #{{ order.id }}?">Delete</button>
+      </div>
+    </div>
+    {% else %}
+    <p class="muted">This order has no editable lines.</p>
+    {% endfor %}
+  </div>
+
+  <div style="display: flex; gap: 10px; margin-top: 18px;">
+    <button class="btn" type="submit">Save quantities</button>
+    <a class="btn btn-outline" href="{{ admin_base }}/orders">Back to orders</a>
+  </div>
+</form>
+
+<form method="post" action="{{ admin_base }}/orders/{{ order.id }}/items/add" class="card panel">
+  <input type="hidden" name="version" value="{{ order.version }}">
+  <h2>Add an item</h2>
+  <p class="hint">Choose a dish or drink to add at today's menu price. Admin can add items even if they are marked unavailable.</p>
+  <div class="form-grid">
+    <div class="field" style="grid-column: span 2;">
+      <label for="add-item-id">Item</label>
+      <select class="input" id="add-item-id" name="item_id" required>
+        {% for category in menu %}
+          {% set ns = namespace(has=false) %}
+          {% for item in category["items"] if item.id not in existing_ids %}{% set ns.has = true %}{% endfor %}
+          {% if ns.has %}
+          <optgroup label="{{ category.name }}{% if not category.is_active %} (hidden){% endif %}">
+            {% for item in category["items"] if item.id not in existing_ids %}
+            <option value="{{ item.id }}">{{ item.name }} — {{ currency_symbol }}{{ item.price_cents | money }}{% if not item.is_available %} (unavailable){% endif %}</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="add-qty">Quantity</label>
+      <input class="input" id="add-qty" name="qty" type="number" value="1" min="1" max="20" inputmode="numeric" required>
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button class="btn" type="submit">Add to order</button>
+    </div>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

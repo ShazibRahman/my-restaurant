@@ -1,0 +1,367 @@
+import os
+import re
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+import tests.helpers as helpers
+from app.backend import models
+from app.backend.security import CookieService, RequestLimiter
+from app.main import create_app
+
+
+class AdminAuthAppTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.app, self.root = helpers.make_app(self.tmp.name)
+        self.ids = helpers.seed_menu_and_table(self.app)
+        self._clients = []
+
+    def tearDown(self):
+        for c in self._clients:
+            c.close()
+        self.app.state.database.dispose()
+        self.tmp.cleanup()
+
+    def client(self):
+        c = TestClient(self.app)
+        self._clients.append(c)
+        return c
+
+    def login(self, client, username="admin", password="s3cretpass"):
+        return client.post("/admin/login", data={"username": username, "password": password},
+                           follow_redirects=False)
+
+    def test_admin_password_stored_as_argon2id_hash_and_legacy_cookie_rejected(self):
+        with self.app.state.database.new_session() as s:
+            users = s.query(models.AdminUser).all()
+            self.assertEqual(len(users), 1)
+            self.assertEqual(users[0].username, "admin")
+            self.assertTrue(users[0].password_hash.startswith("$argon2id$"))
+            self.assertNotIn("s3cretpass", users[0].password_hash)
+
+        c = self.client()
+        legacy = CookieService.make_cookie({}, helpers.SECRET, "adm", 3600)
+        c.cookies.set(CookieService.ADMIN_COOKIE_NAME, legacy)
+        r = c.get("/admin/orders", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/admin/login")
+
+        self.assertEqual(self.login(c, username="nobody", password="s3cretpass").status_code, 401)
+        self.assertEqual(self.login(c, username="admin", password="wrongpass").status_code, 401)
+        r = self.login(c)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/admin/orders")
+        self.assertEqual(c.get("/admin/orders").status_code, 200)
+
+    def test_login_throttle_locks_account(self):
+        c = self.client()
+        for i in range(5):
+            r = self.login(c, username="admin", password=f"wrongpass{i}")
+            self.assertEqual(r.status_code, 401, i)
+        r = self.login(c, username="admin", password="s3cretpass")
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("Too many attempts", r.text)
+        self.assertIsNone(c.cookies.get(CookieService.ADMIN_COOKIE_NAME))
+
+    def test_change_password_and_logout_all_invalidate_other_sessions(self):
+        c1 = self.client()
+        self.assertEqual(self.login(c1).status_code, 303)
+        c2 = self.client()
+        c2.cookies.set(CookieService.ADMIN_COOKIE_NAME, c1.cookies.get(CookieService.ADMIN_COOKIE_NAME))
+        self.assertEqual(c2.get("/admin/orders").status_code, 200)
+
+        # wrong current password is rejected
+        r = c1.post("/admin/settings/password", data={
+            "current_password": "nope", "new_password": "newpassword1", "confirm_password": "newpassword1",
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertIn("err=", r.headers["location"])
+
+        r = c1.post("/admin/settings/password", data={
+            "current_password": "s3cretpass", "new_password": "newpassword1", "confirm_password": "newpassword1",
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertNotIn("err=", r.headers["location"])
+        # current session remains signed in with reissued cookie; other session is invalidated
+        self.assertEqual(c1.get("/admin/orders").status_code, 200)
+        r = c2.get("/admin/orders", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/admin/login")
+        self.assertEqual(self.login(self.client(), password="s3cretpass").status_code, 401)
+        self.assertEqual(self.login(self.client(), password="newpassword1").status_code, 303)
+
+        # sign out all devices invalidates every session including current
+        c3 = self.client()
+        self.assertEqual(self.login(c3, password="newpassword1").status_code, 303)
+        c4 = self.client()
+        c4.cookies.set(CookieService.ADMIN_COOKIE_NAME, c3.cookies.get(CookieService.ADMIN_COOKIE_NAME))
+        r = c3.post("/admin/logout-all", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/admin/login")
+        self.assertEqual(c3.get("/admin/orders", follow_redirects=False).status_code, 303)
+        self.assertEqual(c4.get("/admin/orders", follow_redirects=False).status_code, 303)
+
+    def test_logout_revokes_session_server_side(self):
+        c1 = self.client()
+        self.assertEqual(self.login(c1).status_code, 303)
+        stolen = self.client()
+        stolen.cookies.set(CookieService.ADMIN_COOKIE_NAME, c1.cookies.get(CookieService.ADMIN_COOKIE_NAME))
+        self.assertEqual(stolen.get("/admin/orders").status_code, 200)
+
+        r = c1.post("/admin/logout", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/admin/login")
+        self.assertEqual(stolen.get("/admin/orders", follow_redirects=False).status_code, 303)
+        self.assertEqual(stolen.get("/admin/orders", follow_redirects=False).headers["location"], "/admin/login")
+        self.assertEqual(self.client().post("/admin/logout", follow_redirects=False).status_code, 303)
+
+    def test_single_admin_login_invalidates_previous_session(self):
+        c1, c2 = self.client(), self.client()
+        self.assertEqual(self.login(c1).status_code, 303)
+        self.assertEqual(c1.get("/admin/orders").status_code, 200)
+        # failed attempt must not invalidate the active session
+        self.assertEqual(self.login(c2, password="wrongpass").status_code, 401)
+        self.assertEqual(c1.get("/admin/orders").status_code, 200)
+        # successful login on another device signs out the first
+        self.assertEqual(self.login(c2).status_code, 303)
+        self.assertEqual(c2.get("/admin/orders").status_code, 200)
+        r = c1.get("/admin/orders", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/admin/login")
+
+    def test_cross_origin_post_blocked(self):
+        c = self.client()
+        r = c.post("/admin/login", data={"username": "admin", "password": "s3cretpass"},
+                   headers={"Origin": "https://evil.example"}, follow_redirects=False)
+        self.assertEqual(r.status_code, 403)
+        r = c.post("/admin/login", data={"username": "admin", "password": "s3cretpass"},
+                   headers={"Origin": "http://testserver"}, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+
+    def test_request_limiter_429_and_static_skipped(self):
+        self.app.state.request_limiter = RequestLimiter(limit=3, write_limit=2, window_seconds=60)
+        c = self.client()
+        for _ in range(3):
+            self.assertEqual(c.get("/admin/login").status_code, 200)
+        r = c.get("/admin/login")
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("Too many requests", r.text)
+        self.assertIn("retry-after", {k.lower() for k in r.headers.keys()})
+
+        self.app.state.request_limiter = RequestLimiter(limit=100, write_limit=2, window_seconds=60)
+        for _ in range(2):
+            self.assertEqual(self.login(c, password="wrongpass").status_code, 401)
+        self.assertEqual(self.login(c, password="wrongpass").status_code, 429)
+
+        self.app.state.request_limiter = RequestLimiter(limit=1, write_limit=1, window_seconds=60)
+        for _ in range(3):
+            self.assertEqual(c.get("/static/style.css").status_code, 200)
+
+    def test_security_headers_present(self):
+        r = self.client().get("/")
+        self.assertEqual(r.headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(r.headers.get("x-frame-options"), "DENY")
+        self.assertEqual(r.headers.get("referrer-policy"), "same-origin")
+        self.assertEqual(
+            r.headers.get("strict-transport-security"),
+            "max-age=31536000; includeSubDomains",
+        )
+        csp = r.headers.get("content-security-policy", "")
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn("script-src 'self'", csp)
+        self.assertNotIn("script-src 'self' 'unsafe-inline'", csp)
+
+    def test_settings_change_visible_across_worker_instances(self):
+        with tempfile.TemporaryDirectory() as other:
+            db_file = str(Path(other) / "restaurant.db")
+            uploads = Path(other) / "uploads"
+            app_a = create_app(db_path=db_file, upload_dir=uploads, admin_password="s3cretpass",
+                               admin_username="admin", admin_path="/admin", secret_key=helpers.SECRET,
+                               public_base_url="http://testserver")
+            app_b = create_app(db_path=db_file, upload_dir=uploads, admin_password="s3cretpass",
+                               admin_username="admin", admin_path="/admin", secret_key=helpers.SECRET,
+                               public_base_url="http://testserver")
+            try:
+                with app_a.state.database.new_session() as s:
+                    from app.backend.services import MenuService, TableService
+                    from app.backend.schemas import TableIn
+                    t_id = TableService(s).create_table(TableIn(name="Table 1"))
+                    token = TableService(s).get_current(t_id, 1).qr_token
+                customer = TestClient(app_b)
+                admin = TestClient(app_a)
+                try:
+                    helpers.scan_table(customer, token)
+                    self.assertIn("₹", customer.get("/menu").text)  # warms any cache on worker B
+                    helpers.login_admin(admin)
+                    r = admin.post("/admin/settings", data={
+                        "currency_code": "USD", "currency_symbol": "$", "public_base_url": "",
+                    }, follow_redirects=False)
+                    self.assertEqual(r.status_code, 303)
+                    # worker B must see the updated currency immediately (no stale in-process cache)
+                    self.assertIn("$", customer.get("/menu").text)
+                    self.assertNotIn("₹", customer.get("/menu").text)
+                finally:
+                    customer.close()
+                    admin.close()
+            finally:
+                app_a.state.database.dispose()
+                app_b.state.database.dispose()
+
+    def test_short_secret_key_rejected(self):
+        with tempfile.TemporaryDirectory() as other:
+            kwargs = dict(
+                db_path=Path(other) / "restaurant.db", upload_dir=Path(other) / "uploads",
+                admin_password="s3cretpass", admin_username="admin", admin_path="/admin",
+                public_base_url="",
+            )
+            with self.assertRaises(RuntimeError):
+                create_app(**kwargs, secret_key=b"short")
+            saved = os.environ.pop("SECRET_KEY", None)
+            try:
+                os.environ["SECRET_KEY"] = "short"
+                with self.assertRaises(RuntimeError):
+                    create_app(**kwargs)
+                os.environ["SECRET_KEY"] = "x" * 32
+                app = create_app(**kwargs)
+                app.state.database.dispose()
+            finally:
+                if saved is None:
+                    os.environ.pop("SECRET_KEY", None)
+                else:
+                    os.environ["SECRET_KEY"] = saved
+
+    def test_password_reset_updates_existing_custom_username_admin(self):
+        saved = {k: os.environ.pop(k) for k in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_RESET_PASSWORD")
+                 if k in os.environ}
+        try:
+            with tempfile.TemporaryDirectory() as other:
+                db_file = str(Path(other) / "restaurant.db")
+                uploads = Path(other) / "uploads"
+                app1 = create_app(db_path=db_file, upload_dir=uploads, admin_password="oldpass123",
+                                  admin_username="owner", admin_path="/admin", secret_key=helpers.SECRET,
+                                  public_base_url="http://testserver")
+                app1.state.database.dispose()
+                os.environ["ADMIN_PASSWORD"] = "newpass123"
+                os.environ["ADMIN_RESET_PASSWORD"] = "1"
+                app2 = create_app(db_path=db_file, upload_dir=uploads, admin_path="/admin",
+                                  secret_key=helpers.SECRET, public_base_url="http://testserver")
+                try:
+                    with app2.state.database.new_session() as s:
+                        self.assertEqual([u.username for u in s.query(models.AdminUser).all()], ["owner"])
+                    c = TestClient(app2)
+                    try:
+                        self.assertEqual(self.login(c, username="owner", password="oldpass123").status_code, 401)
+                        self.assertEqual(self.login(c, username="admin", password="newpass123").status_code, 401)
+                        self.assertEqual(self.login(c, username="owner", password="newpass123").status_code, 303)
+                    finally:
+                        c.close()
+                finally:
+                    app2.state.database.dispose()
+        finally:
+            for k in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_RESET_PASSWORD"):
+                os.environ.pop(k, None)
+            os.environ.update(saved)
+
+    def test_concurrent_secret_key_initialization_is_atomic(self):
+        from app.main import _load_or_create_secret
+        with tempfile.TemporaryDirectory() as other:
+            key_path = Path(other) / "secret.key"
+            results = []
+            errors = []
+            lock = threading.Lock()
+            barrier = threading.Barrier(6)
+
+            def worker():
+                barrier.wait(timeout=5)
+                try:
+                    key = _load_or_create_secret(str(Path(other) / "restaurant.db"))
+                    with lock:
+                        results.append(key)
+                except Exception as exc:
+                    with lock:
+                        errors.append(exc)
+
+            threads = [threading.Thread(target=worker) for _ in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+                self.assertFalse(t.is_alive())
+            self.assertEqual(errors, [])
+            self.assertEqual(len(results), 6)
+            self.assertEqual(len(set(results)), 1)
+            self.assertEqual(len(results[0]), 64)
+            self.assertEqual(os.stat(key_path).st_mode & 0o777, 0o600)
+
+    def test_admin_path_policy_reserves_actual_customer_route_prefixes(self):
+        from app.backend.services import AdminPathPolicy, router_prefixes
+        from app.web.routes import customer_routes
+
+        prefixes = router_prefixes(customer_routes.router)
+        self.assertTrue({"t", "menu", "orders"} <= prefixes)
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = AdminPathPolicy(None, Path(tmp) / "uploads", reserved_prefixes=prefixes)
+            for bad in ("/t/abc", "/menu/x", "/orders", "/static/panel", "/uploads/x", "/login/x"):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    policy.normalize(bad)
+            self.assertEqual(policy.normalize(" /custom-panel/ "), "/custom-panel")
+
+    def test_random_admin_path_persists_and_landing_has_no_staff_link(self):
+        saved_env = {k: os.environ.pop(k) for k in ("ADMIN_PATH", "ADMIN_SECRET_PATH") if k in os.environ}
+        try:
+            with tempfile.TemporaryDirectory() as other:
+                db_file = str(Path(other) / "restaurant.db")
+                uploads = Path(other) / "uploads"
+                app1 = create_app(db_path=db_file, upload_dir=uploads, admin_password="s3cretpass",
+                                  admin_username="admin", secret_key=helpers.SECRET, public_base_url="")
+                try:
+                    path = app1.state.admin_path
+                    self.assertRegex(path, r"^/staff-[A-Za-z0-9_-]{16,}$")
+                    note = Path(other) / "admin_path.txt"
+                    self.assertTrue(note.exists())
+                    self.assertEqual(os.stat(note).st_mode & 0o777, 0o600)
+                    c = TestClient(app1)
+                    try:
+                        self.assertEqual(c.get("/admin/login", follow_redirects=False).status_code, 404)
+                        self.assertEqual(c.get(path + "/login").status_code, 200)
+                        landing = c.get("/").text
+                        self.assertNotIn("Staff sign in", landing)
+                        self.assertNotIn(path, landing)
+                    finally:
+                        c.close()
+                    app2 = create_app(db_path=db_file, upload_dir=uploads, admin_password="s3cretpass",
+                                      admin_username="admin", secret_key=helpers.SECRET, public_base_url="")
+                    try:
+                        self.assertEqual(app2.state.admin_path, path)
+                    finally:
+                        app2.state.database.dispose()
+                finally:
+                    app1.state.database.dispose()
+                custom = create_app(db_path=db_file, upload_dir=uploads, admin_password="s3cretpass",
+                                    admin_username="admin", admin_path="/back-office-9x2k",
+                                    secret_key=helpers.SECRET, public_base_url="")
+                try:
+                    self.assertEqual(custom.state.admin_path, "/back-office-9x2k")
+                finally:
+                    custom.state.database.dispose()
+                for bad_path in ("bad path!!", "/static/panel", "/uploads/panel", "/admin2 menu"):
+                    with self.assertRaises(ValueError):
+                        create_app(db_path=db_file, upload_dir=uploads, admin_password="s3cretpass",
+                                   admin_username="admin", admin_path=bad_path, secret_key=helpers.SECRET)
+                # explicit path persists for later boots without env/admin_path
+                persisted = create_app(db_path=db_file, upload_dir=uploads, admin_password="s3cretpass",
+                                       admin_username="admin", secret_key=helpers.SECRET, public_base_url="")
+                try:
+                    self.assertEqual(persisted.state.admin_path, "/back-office-9x2k")
+                finally:
+                    persisted.state.database.dispose()
+        finally:
+            os.environ.update(saved_env)
+
+
+if __name__ == "__main__":
+    unittest.main()

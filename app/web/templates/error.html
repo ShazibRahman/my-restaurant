@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Something went wrong · My Restaurant{% endblock %}
+{% block body %}
+<div class="guest-wrap">
+  <div class="card error-card">
+    <p class="eyebrow">My Restaurant</p>
+    <h1>We couldn't do that</h1>
+    <p class="muted" style="margin-bottom: 20px;">{{ message }}</p>
+    <a class="btn" href="/">Back to start</a>
+  </div>
+</div>
+{% endblock %}

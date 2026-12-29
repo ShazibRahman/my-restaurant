@@ -1,0 +1,5 @@
+from .app_error import AppError
+
+
+class ConflictError(AppError):
+    pass

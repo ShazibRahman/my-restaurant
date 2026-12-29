@@ -1,0 +1,74 @@
+{% extends "admin_base.html" %}
+{% block title %}Settings · Admin{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">House preferences</p>
+    <h1>Settings</h1>
+    <p class="sub">Currency shown to customers and on tickets. Default is Indian Rupee (INR, ₹).</p>
+  </div>
+</div>
+
+<div class="settings-grid">
+  <form method="post" action="{{ admin_base }}/settings" class="card panel">
+    <h2>Currency</h2>
+    <p class="hint">Used across the menu, cart and order totals. Existing placed orders keep their original prices.</p>
+    <div class="form-grid">
+      <div class="field">
+        <label for="currency-code">Currency code</label>
+        <input class="input" id="currency-code" name="currency_code" value="{{ settings.currency_code }}" maxlength="3" required placeholder="INR">
+      </div>
+      <div class="field">
+        <label for="currency-symbol">Symbol</label>
+        <input class="input" id="currency-symbol" name="currency_symbol" value="{{ settings.currency_symbol }}" maxlength="4" required placeholder="₹">
+      </div>
+      <div class="field wide">
+        <label for="public-base-url">Server address for QR links</label>
+        <input class="input" id="public-base-url" name="public_base_url" value="{{ settings.public_base_url }}" maxlength="200" placeholder="http://192.168.1.50:8000">
+        <span class="small muted">Your computer's Wi-Fi LAN address or domain — phones must be able to reach it. Leave empty to use this browser's current address.</span>
+      </div>
+      <div class="wide">
+        <button class="btn" type="submit">Save settings</button>
+      </div>
+    </div>
+  </form>
+
+  <div class="card panel">
+    <p class="eyebrow">Live preview</p>
+    <div class="preview-amount">{{ currency_symbol }}1250.00</div>
+    <p class="small muted" style="margin-top: 8px;">Dishes will show as {{ currency_symbol }}250.00 · {{ settings.currency_code }}</p>
+  </div>
+</div>
+
+<div class="settings-grid" style="margin-top: 18px;">
+  <form method="post" action="{{ admin_base }}/settings/password" class="card panel">
+    <h2>Account security</h2>
+    <p class="hint">Signed in as <strong>{{ admin_username or "admin" }}</strong>. Changing your password signs out every other device.</p>
+    <div class="form-grid">
+      <div class="field wide">
+        <label for="current-password">Current password</label>
+        <input class="input" id="current-password" name="current_password" type="password" autocomplete="current-password" required>
+      </div>
+      <div class="field">
+        <label for="new-password">New password</label>
+        <input class="input" id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="8" required>
+      </div>
+      <div class="field">
+        <label for="confirm-password">Confirm new password</label>
+        <input class="input" id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" minlength="8" required>
+      </div>
+      <div class="wide">
+        <button class="btn" type="submit">Change password</button>
+      </div>
+    </div>
+  </form>
+
+  <div class="card panel">
+    <h2>Sign out everywhere</h2>
+    <p class="hint">Invalidates every signed-in admin browser session, including this one. You will need to sign in again.</p>
+    <form method="post" action="{{ admin_base }}/logout-all" data-confirm="Sign out of every admin session on all devices?">
+      <button class="btn btn-danger" type="submit">Sign out all devices</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

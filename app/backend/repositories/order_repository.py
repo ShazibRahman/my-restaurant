@@ -1,0 +1,90 @@
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import Session
+
+from ..models import Order
+
+
+class OrderRepository:
+    def __init__(self, session: Session):
+        self.session = session
+
+    def add_order(self, order: Order) -> None:
+        self.session.add(order)
+        self.session.flush()
+
+    def get_order(self, order_id: int) -> Order | None:
+        stmt = select(Order).where(Order.id == order_id).execution_options(populate_existing=True)
+        return self.session.scalars(stmt).first()
+
+    def get_by_request_id(self, request_id: str) -> Order | None:
+        stmt = select(Order).where(Order.request_id == request_id).execution_options(populate_existing=True)
+        return self.session.scalars(stmt).first()
+
+    def list_for_table_generation(self, table_id: int, generation: int, limit: int | None = 100) -> list[Order]:
+        stmt = (
+            select(Order)
+            .where(Order.table_id == table_id, Order.generation == generation)
+            .order_by(Order.id.desc())
+            .execution_options(populate_existing=True)
+        )
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        return list(self.session.scalars(stmt).all())
+
+    def list_for_table_generations(self, pairs: list[tuple[int, int]]) -> list[Order]:
+        if not pairs:
+            return []
+        conds = [and_(Order.table_id == tid, Order.generation == gen) for tid, gen in pairs]
+        stmt = select(Order).where(or_(*conds)).execution_options(populate_existing=True)
+        return list(self.session.scalars(stmt).all())
+
+    def list_active(self) -> list[Order]:
+        stmt = (
+            select(Order)
+            .where(Order.status.in_(["placed", "preparing"]))
+            .order_by(Order.id.asc())
+            .execution_options(populate_existing=True)
+        )
+        return list(self.session.scalars(stmt).all())
+
+    def list_recent_finished(self, limit: int = 50) -> list[Order]:
+        stmt = (
+            select(Order)
+            .where(Order.status.in_(["served", "cancelled"]))
+            .order_by(Order.id.desc())
+            .limit(limit)
+            .execution_options(populate_existing=True)
+        )
+        return list(self.session.scalars(stmt).all())
+
+    def list_recent(self, limit: int = 50) -> list[Order]:
+        stmt = (
+            select(Order)
+            .order_by(Order.id.desc())
+            .limit(limit)
+            .execution_options(populate_existing=True)
+        )
+        return list(self.session.scalars(stmt).all())
+
+    def max_id(self) -> int:
+        return int(self.session.scalar(select(func.max(Order.id))) or 0)
+
+    def count_after(self, order_id: int) -> int:
+        stmt = select(func.count(Order.id)).where(Order.id > order_id)
+        return int(self.session.scalar(stmt) or 0)
+
+    def sum_bill(self, table_id: int, generation: int) -> int:
+        stmt = select(func.coalesce(func.sum(Order.total_cents), 0)).where(
+            Order.table_id == table_id,
+            Order.generation == generation,
+            Order.status != "cancelled",
+        )
+        return int(self.session.scalar(stmt) or 0)
+
+    def list_open(self, table_id: int, generation: int) -> list[Order]:
+        stmt = select(Order).where(
+            Order.table_id == table_id,
+            Order.generation == generation,
+            Order.status.in_(["placed", "preparing"]),
+        ).order_by(Order.id.asc())
+        return list(self.session.scalars(stmt).all())

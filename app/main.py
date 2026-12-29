@@ -1,0 +1,296 @@
+"""Composition root: wires backend database/services into the FastAPI web layer."""
+
+import logging
+import os
+import secrets
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .backend.database import Database
+from .backend.exceptions import (
+    AdminAuthError,
+    ConflictError,
+    CustomerAuthError,
+    DomainValidationError,
+    ForbiddenError,
+    NotFoundError,
+)
+from .backend.media import ImageStore, S3ImageService
+from .backend.security import LoginThrottle, RequestLimiter
+from .backend.services import AdminAuthService, NotificationService
+from .backend.services.admin_path_policy import AdminPathPolicy, router_prefixes
+from .web.dependencies import STATIC_DIR, render, templates_for
+from .web.routes import (
+    admin_analytics_routes,
+    admin_auth_routes,
+    admin_menu_routes,
+    admin_order_routes,
+    admin_settings_routes,
+    admin_table_routes,
+    customer_routes,
+)
+
+logger = logging.getLogger("restaurant")
+
+
+def _load_or_create_secret(db_path: str) -> bytes:
+    key_path = Path(db_path).resolve().parent / "secret.key"
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(100):
+        if key_path.exists():
+            try:
+                data = key_path.read_bytes()
+            except OSError:
+                data = b""
+            if len(data) >= 32:
+                return data
+            time.sleep(0.02)
+            continue
+        try:
+            fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            time.sleep(0.02)
+            continue
+        token = secrets.token_hex(32).encode()
+        try:
+            os.write(fd, token)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.chmod(key_path, 0o600)
+        except OSError:
+            pass
+        return token
+    data = key_path.read_bytes()
+    if len(data) < 32:
+        raise RuntimeError("Could not initialize secret.key safely.")
+    return data
+
+
+_UNSET = object()
+_ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+
+
+MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
+
+
+def load_env_file(path: str | Path | None = None) -> None:
+    load_dotenv(dotenv_path=path or _ENV_FILE, override=False)
+
+
+def _required_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+def _build_s3_image_service():
+    endpoint = os.environ.get("S3_BASE_URL", "").strip()
+    bucket = os.environ.get("S3_BUCKET", "").strip()
+    access_key = os.environ.get("S3_ACCESS_KEY", "").strip()
+    secret_key = os.environ.get("S3_SECRET_KEY", "").strip()
+    if not any((endpoint, bucket, access_key, secret_key)):
+        return None
+    if not all((endpoint, bucket, access_key, secret_key)):
+        raise RuntimeError(
+            "S3 storage configuration is incomplete: set S3_BASE_URL, S3_BUCKET, "
+            "S3_ACCESS_KEY, and S3_SECRET_KEY."
+        )
+    return S3ImageService(
+        endpoint_url=endpoint,
+        bucket=bucket,
+        access_key=access_key,
+        secret_key=secret_key,
+        region=os.environ.get("S3_REGION", "us-east-1").strip() or "us-east-1",
+        public_base_url=os.environ.get("S3_PUBLIC_BASE_URL", "").strip() or None,
+        prefix=os.environ.get("S3_PREFIX", "").strip(),
+    )
+
+
+def create_app(
+    *,
+    db_path: str | Path | None = None,
+    upload_dir: str | Path | None = None,
+    secret_key: bytes | None = None,
+    admin_password: str | None = None,
+    admin_username: str | None = None,
+    admin_path: str | None = None,
+    public_base_url: str | None = None,
+    s3_image_service=_UNSET,
+) -> FastAPI:
+    resolved_db = str(db_path if db_path is not None else _required_env("DB_PATH"))
+    resolved_uploads = Path(upload_dir if upload_dir is not None else _required_env("UPLOAD_DIR"))
+    resolved_uploads.mkdir(parents=True, exist_ok=True)
+
+    if secret_key is not None:
+        key = secret_key
+    elif os.environ.get("SECRET_KEY") is not None:
+        key = os.environ["SECRET_KEY"].encode("utf-8")
+    else:
+        key = _load_or_create_secret(resolved_db)
+    if len(key) < 32:
+        raise RuntimeError("SECRET_KEY must be at least 32 bytes.")
+
+    app = FastAPI(title="My Restaurant", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.upload_dir = resolved_uploads
+    s3_service = _build_s3_image_service() if s3_image_service is _UNSET else s3_image_service
+    app.state.image_store = ImageStore(resolved_uploads, s3_service)
+    s3_origins = app.state.image_store.origins()
+    app.state.secret_key = key
+    resolved_admin_username = (
+        admin_username if admin_username is not None else os.environ.get("ADMIN_USERNAME")
+    )
+    resolved_admin_password = admin_password if admin_password is not None else os.environ.get("ADMIN_PASSWORD")
+    app.state.login_throttle = LoginThrottle()
+    app.state.request_limiter = RequestLimiter()
+    app.state.public_base_url = (
+        public_base_url if public_base_url is not None else os.environ.get("PUBLIC_BASE_URL", "")
+    ).rstrip("/")
+    app.state.templates = templates_for()
+
+    app.state.database = Database(resolved_db)
+    app.state.database.init_schema()
+    app.state.session_factory = app.state.database.session_factory
+    admin_path_policy = AdminPathPolicy(
+        app.state.database,
+        resolved_uploads,
+        reserved_prefixes=router_prefixes(customer_routes.router),
+    )
+    resolved_admin_path = admin_path_policy.resolve(
+        explicit=admin_path,
+        env_path=os.environ.get("ADMIN_PATH") or os.environ.get("ADMIN_SECRET_PATH"),
+    )
+    app.state.admin_path = resolved_admin_path
+    with app.state.database.new_session() as session:
+        AdminAuthService(session).bootstrap_admin(
+            resolved_admin_username, resolved_admin_password,
+            reset=(os.environ.get("ADMIN_RESET_PASSWORD") == "1"),
+        )
+        NotificationService(session).ensure_initialized()
+    logger.info(
+        "app_started DB_PATH=%s UPLOAD_DIR=%s S3_BASE_URL=%s S3_BUCKET=%s S3_PREFIX=%s",
+        resolved_db, resolved_uploads,
+        getattr(s3_service, "endpoint_url", None) or "none",
+        getattr(s3_service, "bucket", None) or "local",
+        getattr(s3_service, "prefix", "") or "",
+    )
+
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.mount("/uploads", StaticFiles(directory=str(resolved_uploads)), name="uploads")
+
+    app.include_router(customer_routes.router)
+    for router in (
+        admin_auth_routes.router,
+        admin_analytics_routes.router,
+        admin_order_routes.router,
+        admin_menu_routes.router,
+        admin_table_routes.router,
+        admin_settings_routes.router,
+    ):
+        app.include_router(router, prefix=resolved_admin_path)
+
+    img_src = " ".join(["'self'", "data:", *s3_origins])
+
+    def _security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            f"default-src 'self'; img-src {img_src}; style-src 'self' 'unsafe-inline'; "
+            f"script-src 'self'; connect-src 'self'; form-action 'self'; "
+            "frame-ancestors 'none'; base-uri 'self'",
+        )
+        return response
+
+    @app.middleware("http")
+    async def limit_and_headers(request: Request, call_next):
+        path = request.url.path
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                too_large = int(content_length) > MAX_REQUEST_BODY_BYTES
+            except ValueError:
+                too_large = False
+            if too_large:
+                return _security_headers(PlainTextResponse("Request body too large.", status_code=413))
+        client_ip = request.client.host if request.client else "unknown"
+        if not (path.startswith("/static/") or path.startswith("/uploads/")):
+            retry_after = request.app.state.request_limiter.check(
+                client_ip, is_write=request.method not in ("GET", "HEAD", "OPTIONS")
+            )
+            if retry_after:
+                logger.warning(
+                    "rate_limited client=%s method=%s path=%r retry_after=%s",
+                    client_ip, request.method, path, retry_after,
+                )
+                return _security_headers(PlainTextResponse(
+                    "Too many requests — please wait a moment and try again.",
+                    status_code=429,
+                    headers={"Retry-After": str(retry_after)},
+                ))
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin") or request.headers.get("referer")
+            if origin:
+                origin_netloc = urlsplit(origin).netloc.lower()
+                if origin_netloc != request.url.netloc.lower():
+                    logger.warning(
+                        "csrf_blocked client=%s method=%s path=%r origin=%r",
+                        client_ip, request.method, path, origin_netloc,
+                    )
+                    return _security_headers(PlainTextResponse("Cross-site request blocked.", status_code=403))
+        response = await call_next(request)
+        return _security_headers(response)
+
+    def _error_page(request: Request, status_code: int, message: str):
+        with request.app.state.database.new_session() as session:
+            return render(request, session, "error.html", {"message": message}, status_code=status_code)
+
+    @app.exception_handler(CustomerAuthError)
+    async def customer_auth_handler(request: Request, exc: CustomerAuthError):
+        if exc.reason == "login" and request.method in ("GET", "HEAD"):
+            return RedirectResponse("/", status_code=303)
+        message = ("This table sitting has ended — please scan the QR code on the table."
+                   if exc.reason == "ended" else "Please scan the QR code on your table to continue.")
+        return _error_page(request, 403, message)
+
+    @app.exception_handler(AdminAuthError)
+    async def admin_auth_handler(request: Request, exc: AdminAuthError):
+        if request.method in ("GET", "HEAD"):
+            return RedirectResponse(request.app.state.admin_path + "/login", status_code=303)
+        return PlainTextResponse("Admin authentication required", status_code=401)
+
+    @app.exception_handler(NotFoundError)
+    async def not_found_handler(request: Request, exc: NotFoundError):
+        return _error_page(request, 404, str(exc) or "Not found.")
+
+    @app.exception_handler(ForbiddenError)
+    async def forbidden_handler(request: Request, exc: ForbiddenError):
+        return _error_page(request, 403, str(exc) or "Not allowed.")
+
+    @app.exception_handler(ConflictError)
+    async def conflict_handler(request: Request, exc: ConflictError):
+        return _error_page(request, 409, str(exc) or "That is not possible right now.")
+
+    @app.exception_handler(DomainValidationError)
+    async def validation_handler(request: Request, exc: DomainValidationError):
+        return _error_page(request, 400, str(exc) or "Invalid input.")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        if exc.status_code in (403, 404) and request.method in ("GET", "HEAD"):
+            return _error_page(request, exc.status_code, str(exc.detail))
+        return PlainTextResponse(str(exc.detail), status_code=exc.status_code)
+
+    return app

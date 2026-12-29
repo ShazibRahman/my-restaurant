@@ -1,0 +1,71 @@
+{% extends "admin_base.html" %}
+{% block title %}Tables &amp; QR · Admin{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Dining room</p>
+    <h1>Tables &amp; QR codes</h1>
+    <p class="sub">One printed QR per table lasts across groups. Close a table when a group finishes so the next group starts fresh with the same QR.</p>
+  </div>
+  <a class="btn" href="{{ admin_base }}/tables/qr">Printable QR sheet</a>
+</div>
+
+{% if not public_base_url or '127.0.0.1' in public_base_url or 'localhost' in public_base_url or '0.0.0.0' in public_base_url %}
+<div class="flash err">QR links use this server's address. Set the <code>PUBLIC_BASE_URL</code> environment variable to your server's Wi-Fi LAN IP or domain (e.g. <code>http://192.168.1.50:8000</code>) so phones can open the QR codes.</div>
+{% endif %}
+
+<details class="card panel">
+  <summary class="panel-summary"><h2>Add a table</h2><span class="btn btn-outline btn-sm">New table</span></summary>
+  <form method="post" action="{{ admin_base }}/tables" class="form-grid">
+    <div class="field" style="grid-column: span 2;">
+      <label for="table-name">Table name</label>
+      <input class="input" id="table-name" name="name" maxlength="100" required placeholder="e.g. Table 6, Terrace 2">
+    </div>
+    <div class="field"><label>&nbsp;</label><button class="btn" type="submit">Add table</button></div>
+  </form>
+</details>
+
+{% if not tables %}
+<div class="card empty-state">No tables yet — add one above to generate its QR code.</div>
+{% else %}
+<div class="card table-list">
+  {% for t in tables %}
+  <div class="table-row">
+    <div>
+      <h3>{{ t.name }}</h3>
+      <div class="sub">Sitting #{{ t.generation }} · <span class="token-chip">{{ t.qr_token }}</span></div>
+    </div>
+    <div>
+      <div><span class="pill {{ 'on' if t.orderer_locked else 'stone' }}">{{ 'Orderer locked' if t.orderer_locked else 'No orderer yet' }}</span></div>
+      <div class="sub" style="margin-top: 4px;">Open orders: {{ t.open_order_count }} · Current bill {{ currency_symbol }}{{ t.active_total_cents | money }}</div>
+    </div>
+    <div class="table-actions">
+      <a class="btn btn-outline btn-sm" href="{{ admin_base }}/tables/{{ t.id }}/receipt" target="_blank" rel="noopener">Print table receipt</a>
+      <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/reset-orderer">
+        <input type="hidden" name="generation" value="{{ t.generation }}">
+        <button class="btn btn-outline btn-sm" type="submit">Reset orderer</button>
+      </form>
+      <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/close"
+            data-confirm="Close {{ t.name }} for a new group? Current phones will have to scan the QR again.">
+        <input type="hidden" name="generation" value="{{ t.generation }}">
+        <button class="btn btn-outline btn-sm" type="submit" {% if t.open_order_count > 0 %}disabled title="Not served yet: {{ t.open_order_count }} open order{{ '' if t.open_order_count == 1 else 's' }} — mark served or cancel first"{% endif %}>Close table{% if t.open_order_count > 0 %} ({{ t.open_order_count }} unserved){% endif %}</button>
+      </form>
+      <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/rotate-qr"
+            data-confirm="Rotate the QR for {{ t.name }}? The old printed QR will stop working and must be reprinted.">
+        <input type="hidden" name="generation" value="{{ t.generation }}">
+        <button class="btn btn-danger btn-sm" type="submit">Rotate QR</button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="card panel" style="margin-top: 18px;">
+  <h2>How sitting handover works</h2>
+  <p class="hint" style="margin-bottom: 0;">
+    <strong>Reset orderer</strong> is for the same group — if the orderer's phone dies, another phone at the table can take over.
+    <strong>Close table</strong> is for a new group — it blocks while orders are still placed or preparing; mark them served or cancel them, then close. The next group scans the same QR and sees a clean table. If every order is served (or cancelled) and untouched for 1 hour, the table opens automatically for a fresh sitting — no staff click needed.
+  </p>
+</div>
+{% endblock %}

@@ -1,0 +1,114 @@
+{% extends "admin_base.html" %}
+{% block title %}Orders · Admin{% endblock %}
+{% block content %}
+<div id="orders-live" data-refresh-seconds="10" data-revision="{{ live_revision }}">
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Live service</p>
+    <h1>Orders</h1>
+    <p class="sub">Updates every 10 seconds. Mark each ticket as it moves out of the kitchen.</p>
+  </div>
+  <a class="btn btn-outline" href="{{ admin_base }}/tables/qr">Print QR codes</a>
+</div>
+
+<div class="table-strip">
+  {% for t in tables %}
+  <div class="card table-tile">
+    <div class="table-tile-top">
+      <h3>{{ t.name }}</h3>
+      <span class="pill {{ 'on' if t.orderer_locked else 'stone' }}">{{ 'Orderer locked' if t.orderer_locked else 'Open' }}</span>
+    </div>
+    <div class="bill">{{ currency_symbol }}{{ t.active_total_cents | money }}</div>
+    <div class="meta">{{ t.open_order_count }} open order{{ '' if t.open_order_count == 1 else 's' }} · sitting #{{ t.generation }}</div>
+    <div class="table-tile-actions">
+      <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/reset-orderer">
+        <input type="hidden" name="generation" value="{{ t.generation }}">
+        <input type="hidden" name="return_to" value="{{ admin_base }}/orders">
+        <button class="btn btn-outline btn-sm" type="submit">Reset orderer</button>
+      </form>
+      <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/close"
+            data-confirm="Close {{ t.name }} for a new group? Current phones will need to scan the QR again.">
+        <input type="hidden" name="generation" value="{{ t.generation }}">
+        <input type="hidden" name="return_to" value="{{ admin_base }}/orders">
+        <button class="btn btn-outline btn-sm" type="submit" {% if t.open_order_count > 0 %}disabled title="Not served yet: {{ t.open_order_count }} open order{{ '' if t.open_order_count == 1 else 's' }} — mark served or cancel first"{% endif %}>Close table{% if t.open_order_count > 0 %} ({{ t.open_order_count }} unserved){% endif %}</button>
+      </form>
+    </div>
+  </div>
+  {% else %}
+  <div class="card panel" style="grid-column: 1 / -1;">
+    <p class="muted">No tables yet. <a href="{{ admin_base }}/tables">Add your first table →</a></p>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="section-title">
+  <h2>In the kitchen</h2>
+  <span class="count">{{ active_orders | length }}</span>
+</div>
+
+{% if not active_orders %}
+<div class="card empty-state">All quiet — no active orders right now.</div>
+{% else %}
+<div class="ticket-grid">
+  {% for order in active_orders %}
+  <article class="card ticket {{ 'is-preparing' if order.status == 'preparing' else '' }}" data-order-id="{{ order.id }}" data-table="{{ order.table_name }}" data-total-cents="{{ order.total_cents }}">
+    <div class="ticket-head">
+      <div>
+        <div class="ticket-table">{{ order.table_name }}</div>
+        <div class="ticket-meta">Order #{{ order.id }} · {{ order.created_at | hhmm }}</div>
+      </div>
+      <span class="pill {{ order.status }}">{{ order.status | capitalize }}</span>
+    </div>
+    <div class="ticket-lines">
+      {% for line in order.lines %}
+      <div class="line-row">
+        <span><strong class="num">{{ line.qty }} ×</strong> {{ line.name }}</span>
+        <span class="num muted">{{ currency_symbol }}{{ line.line_total_cents | money }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="ticket-total">
+      <span>Total</span>
+      <span class="num">{{ currency_symbol }}{{ order.total_cents | money }}</span>
+    </div>
+    <div class="ticket-actions">
+      {% for target in order.next_statuses %}
+      <form method="post" action="{{ admin_base }}/orders/{{ order.id }}/status"
+            {% if target == 'cancelled' %}data-confirm="Cancel order #{{ order.id }}?"{% endif %}>
+        <input type="hidden" name="new_status" value="{{ target }}">
+        <input type="hidden" name="version" value="{{ order.version }}">
+        <button class="btn btn-sm {{ 'btn-outline' if target == 'preparing' else ('btn-danger' if target == 'cancelled' else '') }}" type="submit">
+          {% if target == 'preparing' %}Start preparing{% elif target == 'served' %}Mark served{% else %}Cancel order{% endif %}
+        </button>
+      </form>
+      {% endfor %}
+      {% if order.can_edit %}<a class="btn btn-ghost btn-sm" href="{{ admin_base }}/orders/{{ order.id }}/edit">Edit items</a>{% endif %}
+      <a class="btn btn-ghost btn-sm" href="{{ admin_base }}/orders/{{ order.id }}/receipt" target="_blank" rel="noopener">Print receipt</a>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="section-title">
+  <h2>Recently finished</h2>
+  <span class="count">{{ recent_finished | length }}</span>
+</div>
+{% if not recent_finished %}
+<div class="card empty-state">Finished orders will appear here.</div>
+{% else %}
+<div class="card recent-card">
+  {% for order in recent_finished %}
+  <div class="recent-row">
+    <strong>#{{ order.id }}</strong>
+    <span class="item-list">{{ order.table_name }} · {% for line in order.lines %}{{ line.qty }}× {{ line.name }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+    <span class="status-col"><span class="pill {{ order.status }}">{{ order.status | capitalize }}</span></span>
+    <span class="num">{{ currency_symbol }}{{ order.total_cents | money }}</span>
+    <a class="small" href="{{ admin_base }}/orders/{{ order.id }}/receipt" target="_blank" rel="noopener">Print receipt</a>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+</div>
+
+{% endblock %}

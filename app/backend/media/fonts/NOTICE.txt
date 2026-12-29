@@ -1,0 +1,4 @@
+Receipt-Regular.ttf and Receipt-Bold.ttf are Roboto (Google LLC),
+licensed under the Apache License, Version 2.0 (free for commercial and personal use).
+Source: https://fonts.google.com/specimen/Roboto
+ReportLab (PDF generation) is BSD-licensed. No paid fonts or services are used.

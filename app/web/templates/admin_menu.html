@@ -1,0 +1,181 @@
+{% extends "admin_base.html" %}
+{% block title %}Menu · Admin{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Kitchen &amp; bar</p>
+    <h1>Menu</h1>
+    <p class="sub">Categories are your menu's L1 sections — Main Dish, Side, Beverage, Dessert, or anything you like. Add items inside them with prices, photos and availability. Customers can change an order only within one minute of placing it.</p>
+  </div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 20px;">
+  <details class="card panel">
+    <summary class="panel-summary"><h2>Add category</h2><span class="btn btn-outline btn-sm">New L1 category</span></summary>
+    <form method="post" action="{{ admin_base }}/categories" class="form-grid">
+      <div class="field" style="grid-column: span 2;">
+        <label for="cat-name">Name</label>
+        <input class="input" id="cat-name" name="name" maxlength="100" required placeholder="e.g. Main Dish, Dessert, Beverage">
+      </div>
+      <div class="field">
+        <label for="cat-sort">Sort order</label>
+        <input class="input" id="cat-sort" name="sort_order" type="number" value="0" step="1">
+      </div>
+      <div class="field">
+        <label>Visibility</label>
+        <label class="check"><input type="checkbox" name="is_active" checked> Active</label>
+      </div>
+      <div class="wide">
+        <button class="btn" type="submit">Add category</button>
+      </div>
+    </form>
+  </details>
+
+  <details class="card panel">
+    <summary class="panel-summary"><h2>Add dish or drink</h2><span class="btn btn-outline btn-sm">New item</span></summary>
+    <form method="post" action="{{ admin_base }}/items" enctype="multipart/form-data" class="form-grid">
+      <div class="field wide">
+        <label for="new-item-cat">Category</label>
+        <select class="input" id="new-item-cat" name="category_id" required>
+          {% for category in menu %}
+          <option value="{{ category.id }}">{{ category.name }}{% if not category.is_active %} (hidden){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="new-item-name">Name</label>
+        <input class="input" id="new-item-name" name="name" maxlength="100" required>
+      </div>
+      <div class="field">
+        <label for="new-item-price">Price ({{ settings.currency_code }})</label>
+        <input class="input" id="new-item-price" name="price" inputmode="decimal" required placeholder="e.g. 250.00">
+      </div>
+      <div class="field wide">
+        <label for="new-item-desc">Description</label>
+        <input class="input" id="new-item-desc" name="description" maxlength="500" placeholder="Optional — a line on what's in it">
+      </div>
+      <div class="field">
+        <label for="new-item-image">Photo (JPG, PNG, GIF or WebP, max 5 MB — resized automatically)</label>
+        <input class="input" id="new-item-image" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" style="padding: 8px 10px;">
+      </div>
+      <div class="field">
+        <label>Options</label>
+        <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+          <label class="check"><input type="checkbox" name="is_veg"> Vegetarian</label>
+          <label class="check"><input type="checkbox" name="is_available" checked> Available</label>
+        </div>
+      </div>
+      <div class="wide"><button class="btn" type="submit">Add item</button></div>
+    </form>
+  </details>
+</div>
+
+{% for category in menu %}
+<section class="card cat-card">
+  <div class="cat-head">
+    <div>
+      <h2>{{ category.name }}</h2>
+      <div class="meta">{{ category["items"] | length }} item{{ '' if (category["items"] | length) == 1 else 's' }} · sort {{ category.sort_order }} · {{ 'Visible' if category.is_active else 'Hidden' }}</div>
+    </div>
+    <div class="table-actions">
+      {% if not category.is_active %}<span class="pill off">Hidden</span>{% endif %}
+      <form method="post" action="{{ admin_base }}/categories/{{ category.id }}/delete"
+            data-confirm="Delete category {{ category.name }} and its items? Past orders keep their records.">
+        <button class="btn btn-danger btn-sm" type="submit">Delete category</button>
+      </form>
+    </div>
+  </div>
+
+  <details class="cat-edit">
+    <summary>Edit category</summary>
+    <form method="post" action="{{ admin_base }}/categories/{{ category.id }}/update" class="form-grid">
+      <div class="field" style="grid-column: span 2;">
+        <label>Name</label>
+        <input class="input" name="name" value="{{ category.name }}" maxlength="100" required>
+      </div>
+      <div class="field">
+        <label>Sort order</label>
+        <input class="input" name="sort_order" type="number" value="{{ category.sort_order }}" step="1">
+      </div>
+      <div class="field">
+        <label>Visibility</label>
+        <label class="check"><input type="checkbox" name="is_active" {% if category.is_active %}checked{% endif %}> Active</label>
+      </div>
+      <div class="wide"><button class="btn btn-sm" type="submit">Save category</button></div>
+    </form>
+  </details>
+
+  {% if category["items"] %}
+  <div class="item-admin-grid" style="margin-top: 14px;">
+    {% for item in category["items"] %}
+    <div class="item-admin">
+      <div class="item-admin-top">
+        {% if item.image_file %}
+        <img class="item-admin-thumb" src="{{ image_url(item.image_file, thumb=True) }}" alt="{{ item.name }}">
+        {% else %}
+        <div class="item-admin-thumb empty" aria-hidden="true">{{ item.name[:1] }}</div>
+        {% endif %}
+        <div style="flex: 1; min-width: 0;">
+          <div class="item-admin-name">
+            <span class="veg-mark {{ 'veg' if item.is_veg else 'nonveg' }}"></span>
+            {{ item.name }}
+          </div>
+          <div class="item-admin-price">{{ currency_symbol }}{{ item.price_cents | money }}</div>
+          <div style="margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap;">
+            {% if item.is_available %}<span class="pill on">Available</span>{% else %}<span class="pill off">Not available</span>{% endif %}
+            {% if item.description %}<span class="pill stone" title="{{ item.description }}">{{ item.description[:24] }}{% if item.description|length > 24 %}…{% endif %}</span>{% endif %}
+          </div>
+        </div>
+      </div>
+
+      <details class="edit-drawer">
+        <summary>Edit item</summary>
+        <form method="post" action="{{ admin_base }}/items/{{ item.id }}/update" enctype="multipart/form-data">
+          <div class="field">
+            <label>Category</label>
+            <select class="input" name="category_id" required>
+              {% for c in menu %}
+              <option value="{{ c.id }}" {% if c.id == item.category_id %}selected{% endif %}>{{ c.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Name</label>
+            <input class="input" name="name" value="{{ item.name }}" maxlength="100" required>
+          </div>
+          <div class="field">
+            <label>Price ({{ settings.currency_code }})</label>
+            <input class="input" name="price" value="{{ item.price_cents | money }}" inputmode="decimal" required>
+          </div>
+          <div class="field">
+            <label>Description</label>
+            <input class="input" name="description" value="{{ item.description }}" maxlength="500">
+          </div>
+          <div class="field">
+            <label>Photo (JPG, PNG, GIF or WebP, max 5 MB — resized automatically)</label>
+            <input class="input" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" style="padding: 8px 10px;">
+          </div>
+          {% if item.image_file %}
+          <label class="check"><input type="checkbox" name="remove_image"> Remove current photo</label>
+          {% endif %}
+          <div class="checks">
+            <label class="check"><input type="checkbox" name="is_veg" {% if item.is_veg %}checked{% endif %}> Vegetarian</label>
+            <label class="check"><input type="checkbox" name="is_available" {% if item.is_available %}checked{% endif %}> Available</label>
+          </div>
+          <button class="btn btn-sm" type="submit">Save item</button>
+        </form>
+      </details>
+
+      <form method="post" action="{{ admin_base }}/items/{{ item.id }}/delete" style="margin-top: 8px;"
+            data-confirm="Delete {{ item.name }} from the menu? Past orders keep their records.">
+        <button class="btn btn-danger btn-sm" type="submit">Delete item</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted small" style="margin-top: 10px;">No items in this category yet.</p>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "admin_base.html" %}
+{% block title %}Printable QR sheet · Admin{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow no-print">Print &amp; place</p>
+    <h1>QR codes</h1>
+    <p class="sub no-print">Check that each link below opens from a phone on the same Wi-Fi network before printing. Print at 100% scale and cut along the cards.</p>
+  </div>
+  <div style="display: flex; gap: 8px;">
+    <button class="btn no-print" type="button" data-print-page>Print QR codes</button>
+    <a class="btn btn-outline no-print" href="{{ admin_base }}/tables">← Tables</a>
+  </div>
+</div>
+
+{% if not cards %}
+<div class="card empty-state no-print">Add a table first to generate its QR code. <a href="{{ admin_base }}/tables">Go to tables →</a></div>
+{% else %}
+<div class="qr-grid">
+  {% for card in cards %}
+  <div class="card qr-card">
+    <h2>{{ card.name }}</h2>
+    {{ card.svg | safe }}
+    <p class="qr-url"><a href="{{ card.url }}">{{ card.url }}</a></p>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

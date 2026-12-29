@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Staff sign in · My Restaurant{% endblock %}
+{% block body %}
+<div class="guest-wrap">
+  <div class="card guest-card">
+    <div class="brand-mark" style="margin-bottom: 18px;">M</div>
+    <p class="eyebrow">My Restaurant</p>
+    <h1>Staff sign in</h1>
+    <p class="muted small" style="margin-bottom: 18px;">Manage orders, the menu and table QR codes.</p>
+
+    {% if login_error %}<div class="flash err" role="alert">{{ login_error }}</div>{% endif %}
+
+    {% if configured %}
+    <form method="post" action="{{ admin_base }}/login" style="display: grid; gap: 12px;">
+      <div class="field">
+        <label for="username">Username</label>
+        <input class="input" type="text" id="username" name="username" autocomplete="username" required autofocus>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input class="input" type="password" id="password" name="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn btn-block" type="submit">Sign in</button>
+    </form>
+    {% else %}
+    <div class="flash err">No admin account is configured. Set the <code>ADMIN_USERNAME</code> and <code>ADMIN_PASSWORD</code> environment variables, then restart the server.</div>
+    {% endif %}
+
+    <p class="small muted" style="margin-top: 18px;"><a href="/">← Customer home</a></p>
+  </div>
+</div>
+{% endblock %}

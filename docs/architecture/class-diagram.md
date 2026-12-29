@@ -1,0 +1,409 @@
+# My Restaurant — Class Diagrams
+
+_Rendered with Mermaid (GitHub/GitLab/VS Code Markdown preview). Generated from the current code layout: `app/backend` (domain/data) vs `app/web` (HTTP/UI)._
+
+## 1. Application architecture (routing → services → repositories → session → models)
+
+```mermaid
+classDiagram
+    direction LR
+
+    class Database {
+        - engine: Engine
+        - session_factory: sessionmaker~Session~
+        + init_schema() None
+        + new_session() Session
+        + dispose() None
+    }
+
+    class Session {
+        + begin()
+        + add(obj)
+        + delete(obj)
+        + flush()
+        + close()
+    }
+
+    namespace Repositories {
+        class MenuRepository {
+            - session: Session
+            + list_categories()
+            + list_items_by_ids(ids)
+            + get_category(id)
+            + get_item(id)
+            + add_category(cat)
+            + add_item(item)
+            + delete_category(cat)
+            + delete_item(item)
+        }
+        class TableRepository {
+            - session: Session
+            + add_table(table)
+            + get_table(id)
+            + get_by_token(token)
+            + get_by_name(name)
+            + token_exists(token)
+            + list_tables()
+        }
+        class OrderRepository {
+            - session: Session
+            + add_order(order)
+            + get_order(id)
+            + list_for_table_generation(tid, gen, limit)
+            + list_for_table_generations(pairs)
+            + list_active()
+            + list_recent_finished(limit)
+            + sum_bill(tid, gen)
+            + list_open(tid, gen)
+        }
+        class SettingsRepository {
+            + get(key)
+            + set(key, value)
+        }
+        class AdminUserRepository {
+            + get_by_id(id)
+            + get_by_username(name)
+            + count()
+            + add_user(user)
+        }
+        class AnalyticsRepository {
+            + list_served_between(start, end)
+        }
+    }
+
+    namespace Services {
+        class MenuService {
+            + get_menu(include_hidden) MenuCategoryOutList
+            + save_category(data, id) int
+            + delete_category(id) strList
+            + save_item(data, id, image, clear) tuple
+            + delete_item(id) str
+        }
+        class TableService {
+            + create_table(data) int
+            + list_tables() TableOutList
+            + get_by_token(token) TableOut
+            + get_current(tid, gen) TableOut
+            + reset_orderer(tid) None
+            + close_table(tid) None
+            + rotate_qr(tid) str
+        }
+        class OrderService {
+            + place_order(tid, gen, sid, items, request_id?) int
+            + get_customer_orders(tid, gen, sid) CustomerOrdersPageOut
+            + customer_update_items(...) None
+            + customer_delete_order_item(...) None
+            + admin_update_items(id, items) None
+            + admin_delete_order_item(id, itemId) None
+            + get_receipt(...) ReceiptOut
+            + get_table_receipt(...) TableReceiptOut
+            + set_status(id, status) None
+            + get_admin_board() AdminBoardOut
+            + get_admin_order(id) OrderOut
+        }
+        class SettingsService {
+            + get_settings() SettingsOut
+            + save_settings(data) SettingsOut
+        }
+        class AdminAuthService {
+            + has_admins() bool
+            + bootstrap_admin(name, pw, reset) AdminUserOut
+            + start_session(name, pw) AdminUserOut
+            + get_active_session(uid, sv) AdminUserOut
+            + change_password(uid, cur, new) AdminUserOut
+            + bump_session_version(uid) int
+        }
+        class AnalyticsService {
+            + get_analytics(date, month, settings) AnalyticsOut
+        }
+        class AdminBoardService {
+            + page() AdminBoardView
+            + live() AdminLiveOut
+        }
+        class NotificationService {
+            + ensure_initialized() None
+            + get_feed() AdminNotificationsOut
+            + mark_all_read() int
+        }
+        class AdminPathPolicy {
+            + normalize(value) str
+            + resolve(explicit, env_path) str
+        }
+    }
+
+    namespace SecurityAndMedia {
+        class CookieService {
+            + make_cookie(fields, secret, purpose, maxAge)$ str
+            + read_cookie(value, secret, purpose)$ dict
+        }
+        class PasswordHasher {
+            + hash(plain) str
+            + verify(hashed, plain) bool
+            + needs_rehash(hashed) bool
+            + validate_policy(plain)$ None
+        }
+        class LoginThrottle {
+            + locked_for(key) int
+            + record_failure(key) None
+            + record_success(key) None
+        }
+        class RequestLimiter {
+            + check(key, is_write) int
+        }
+        class ImageService {
+            + validate_bytes(data)$ str
+            + render_square_jpeg_variants(data, specs)$ bytesList
+            + render_square_jpeg(data, size, quality)$ bytes
+        }
+        class ImageStore {
+            - upload_dir: Path
+            - s3: S3ImageService
+            - storage: StorageAdapter
+            + save(data) str
+            + remove(filename) None
+            + url(filename, thumb) str
+            + origins() strList
+            + expected_names(referenced)$ set
+            + cleanup_orphans(referenced, grace_seconds) strList
+        }
+        class StorageAdapter {
+            <<Protocol>>
+            + put(filename, data) None
+            + delete(filename) None
+            + list_files() list
+            + url(filename, thumb) str
+            + origins() strList
+        }
+        class LocalDiskStorage {
+            + put(filename, data) None
+            + delete(filename) None
+            + list_files() list
+            + url(filename, thumb) str
+            + origins() strList
+        }
+        class S3ImageService {
+            + put(filename, data) None
+            + delete(filename) None
+            + list_files() list
+            + url(filename, thumb) str
+            + origins() strList
+        }
+        class QrService {
+            + svg(url)$ str
+        }
+        class ReceiptPdfService {
+            + order_pdf(receipt, settings)$ bytes
+            + table_pdf(receipt, settings)$ bytes
+        }
+    }
+
+    namespace SchemasDTOs {
+        class CategoryIn
+        class ItemIn
+        class CartOrderIn
+        class ItemsUpdateIn
+        class TableIn
+        class StatusIn
+        class SettingsIn
+        class PasswordChangeIn
+        class MenuCategoryOut
+        class MenuItemOut
+        class OrderOut
+        class OrderLineOut
+        class AdminBoardOut
+        class AdminLiveOut
+        class AdminLiveOrderOut
+        class AdminNotificationOut
+        class AdminNotificationsOut
+        class CustomerOrderOut
+        class CustomerOrdersPageOut
+        class ReceiptOut
+        class TableReceiptOut
+        class AnalyticsOut
+        class BestSellerOut
+        class ChartBarOut
+        class AnalyticsDayOut
+        class TableOut
+        class SettingsOut
+        class AdminUserOut
+        class OutModel
+    }
+
+    class AppError {
+        <<exception>>
+    }
+    class CustomerAuthError
+    class AdminAuthError
+    AppError <|-- NotFoundError
+    AppError <|-- ForbiddenError
+    AppError <|-- ConflictError
+    AppError <|-- DomainValidationError
+
+    class CustomerRoutes {
+        <<router module>>
+        scan_table menu place_order my_orders download_receipts update_order_items
+    }
+    class AdminRoutes {
+        <<router module>>
+        auth orders menu tables settings analytics
+    }
+
+    Database o--> Session : sessionmaker creates
+
+    MenuService o--> MenuRepository
+    MenuService o--> ImageStore : saves/removes photos
+    TableService o--> TableRepository
+    TableService o--> OrderRepository
+    OrderService o--> OrderRepository
+    OrderService o--> TableRepository
+    OrderService o--> MenuRepository
+    SettingsService o--> SettingsRepository
+    AdminAuthService o--> AdminUserRepository
+    AdminAuthService o--> PasswordHasher
+    AnalyticsService o--> AnalyticsRepository
+    AdminBoardService o--> OrderRepository
+    AdminBoardService o--> TableRepository
+    AdminBoardService o--> SettingsRepository
+    NotificationService o--> OrderRepository
+    NotificationService o--> SettingsRepository
+    AdminPathPolicy o--> SettingsRepository
+
+    ImageStore o--> StorageAdapter
+    ImageStore o--> ImageService
+    StorageAdapter <|.. LocalDiskStorage
+    StorageAdapter <|.. S3ImageService
+
+    CustomerRoutes --> OrderService
+    CustomerRoutes --> TableService
+    CustomerRoutes --> MenuService
+    CustomerRoutes --> CookieService
+    CustomerRoutes --> ReceiptPdfService
+
+    AdminRoutes --> AdminAuthService
+    AdminRoutes --> MenuService
+    AdminRoutes --> OrderService
+    AdminRoutes --> TableService
+    AdminRoutes --> SettingsService
+    AdminRoutes --> AnalyticsService
+    AdminRoutes --> AdminBoardService
+    AdminRoutes --> NotificationService
+    AdminRoutes --> CookieService
+    AdminRoutes --> ImageStore
+    AdminRoutes --> QrService
+    AdminRoutes --> ReceiptPdfService
+
+    AdminRoutes ..> LoginThrottle : via request.app.state
+    AdminRoutes ..> RequestLimiter : via middleware
+```
+
+## 2. Domain / ORM models and relationships (`app/backend/models/`)
+
+```mermaid
+classDiagram
+    direction TB
+
+    class Base {
+        <<SQLAlchemy DeclarativeBase>>
+    }
+
+    class OrderStatus {
+        <<StrEnum>>
+        PLACED = "placed"
+        PREPARING = "preparing"
+        SERVED = "served"
+        CANCELLED = "cancelled"
+    }
+
+    class DiningTable {
+        + int id
+        + str name
+        + str qr_token
+        + str? orderer_session_id
+        + int generation
+    }
+
+    class Category {
+        + int id
+        + str name
+        + int sort_order
+        + bool is_active
+        + list~MenuItem~ items
+    }
+
+    class MenuItem {
+        + int id
+        + int category_id
+        + str name
+        + str description
+        + int price_cents
+        + bool is_veg
+        + str? image_file
+        + bool is_available
+        + Category category
+    }
+
+    class Order {
+        + int id
+        + int table_id
+        + int generation
+        + str session_id
+        + str? request_id
+        + str status
+        + int total_cents
+        + int version
+        + int created_at
+        + int updated_at
+        + DiningTable table
+        + list~OrderItem~ lines
+    }
+
+    class OrderItem {
+        + int id
+        + int order_id
+        + int? item_id
+        + str name
+        + int unit_price_cents
+        + int qty
+        + Order order
+    }
+
+    class AdminUser {
+        + int id
+        + str username
+        + str password_hash
+        + bool is_active
+        + int session_version
+        + int created_at
+        + int? last_login_at
+    }
+
+    class Setting {
+        + str key
+        + str value
+    }
+
+    Base <|-- DiningTable
+    Base <|-- Category
+    Base <|-- MenuItem
+    Base <|-- Order
+    Base <|-- OrderItem
+    Base <|-- AdminUser
+    Base <|-- Setting
+
+    Category "1" --> "*" MenuItem : items / category
+    MenuItem "*" --> "1" Category : category_id FK (CASCADE)
+    DiningTable "1" --> "*" Order : table_id FK
+    Order "*" --> "1" DiningTable : table
+    Order "1" --> "*" OrderItem : lines (cascade all, delete-orphan)
+    OrderItem "*" --> "1" Order : order_id FK
+    OrderItem ..> MenuItem : item_id snapshot ref (NO FK) — keeps name/unit price after menu deletions
+    Order ..> OrderStatus : status values
+```
+
+### Design notes
+- **Layering:** Routes → Services → Repositories → SQLAlchemy `Session` → ORM models. Repositories only query/flush (never commit); Services own `with session.begin()` (`BEGIN IMMEDIATE`) boundaries and return Pydantic Out DTOs — ORM objects never reach templates.
+- **Snapshot decoupling:** `OrderItem` has no FK to `MenuItem`; `name` and `unit_price_cents` are frozen at order time so menu rename/reprice/delete never rewrites placed orders or receipts.
+- **Auth/session:** `AdminUser.session_version` + `{uid, sv}` cookie keeps exactly one active admin session across workers; `DiningTable.generation` isolates sittings; `orderer_session_id` is the random cookie `sid` of the phone allowed to order.
+- **Money:** all amounts are integer minor units (`*_cents`), displayed as major units with the configurable currency symbol.
+- **Image storage:** `ImageStore` validates/re-encodes uploads via `ImageService` and writes card + thumbnail variants through a `StorageAdapter` (`LocalDiskStorage` or `S3ImageService`); orphan cleanup reconciles referenced `MenuItem.image_file` values against both configured storage and the local upload folder.
+- **Admin path:** `AdminPathPolicy` validates and persists the random or env-configured admin URL prefix; `NotificationService` tracks unread orders from a settings read-through marker.

@@ -1,0 +1,179 @@
+(function () {
+  const form = document.getElementById('cart-form');
+  const key = form.dataset.cartKey;
+  const requestKey = form.dataset.requestKey;
+  const symbol = form.dataset.currencySymbol || '';
+  const cards = Array.from(document.querySelectorAll('[data-menu-item]'));
+  let cart = {};
+  try { cart = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { cart = {}; }
+
+  const requestIdPattern = /^[A-Za-z0-9_-]{16,64}$/;
+  const requestIdInput = document.getElementById('order-request-id');
+  function generateRequestId() {
+    try {
+      if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+      if (window.crypto && typeof crypto.getRandomValues === 'function') {
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+      }
+    } catch (e) {}
+    let fallback = '';
+    for (let i = 0; i < 32; i++) fallback += Math.floor(Math.random() * 16).toString(16);
+    return fallback;
+  }
+  function refreshRequestId(forceNew) {
+    let token = null;
+    if (!forceNew) {
+      try { token = localStorage.getItem(requestKey); } catch (e) {}
+    }
+    if (typeof token !== 'string' || !requestIdPattern.test(token)) {
+      token = generateRequestId();
+      try { localStorage.setItem(requestKey, token); } catch (e) {}
+    }
+    if (requestIdInput) requestIdInput.value = token;
+    return token;
+  }
+  let requestId = refreshRequestId(false);
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) requestId = refreshRequestId(true);
+  });
+
+  function save() {
+    const clean = {};
+    Object.keys(cart).forEach(k => { if (cart[k] > 0) clean[k] = cart[k]; });
+    cart = clean;
+    localStorage.setItem(key, JSON.stringify(cart));
+    render();
+  }
+  function render() {
+    let totalCents = 0;
+    const linesWrap = document.getElementById('cart-lines');
+    linesWrap.textContent = '';
+    cards.forEach(card => {
+      const id = card.dataset.itemId;
+      const qty = cart[id] || 0;
+      card.querySelector('[data-qty-display]').textContent = qty;
+      if (qty > 0) {
+        const price = parseInt(card.dataset.priceCents, 10) || 0;
+        totalCents += price * qty;
+        const row = document.createElement('div');
+        row.className = 'cart-line';
+        const left = document.createElement('span');
+        left.className = 't';
+        left.textContent = qty + ' × ' + card.dataset.name + ' (' + (card.dataset.veg === '1' ? 'Veg' : 'Non-veg') + ')';
+        const right = document.createElement('span');
+        right.textContent = formatMoney(price * qty, symbol);
+        row.appendChild(left);
+        row.appendChild(right);
+        linesWrap.appendChild(row);
+      }
+    });
+    if (!linesWrap.children.length) {
+      const empty = document.createElement('div');
+      empty.className = 'cart-empty';
+      empty.textContent = 'Your cart is empty — add something from the menu.';
+      linesWrap.appendChild(empty);
+    }
+    document.getElementById('cart-total').textContent = formatMoney(totalCents, symbol);
+    form.dataset.empty = Object.keys(cart).length ? "false" : "true";
+    const btn = document.getElementById('place-order-btn');
+    if (btn && !btn.dataset.locked) btn.disabled = Object.keys(cart).length === 0;
+  }
+  cards.forEach(card => {
+    card.querySelector('[data-inc]').addEventListener('click', () => {
+      const id = card.dataset.itemId;
+      cart[id] = Math.min(20, (cart[id] || 0) + 1);
+      save();
+    });
+    card.querySelector('[data-dec]').addEventListener('click', () => {
+      const id = card.dataset.itemId;
+      cart[id] = Math.max(0, (cart[id] || 0) - 1);
+      save();
+    });
+  });
+  form.addEventListener('submit', function (e) {
+    if (!Object.keys(cart).length) { e.preventDefault(); return; }
+    document.getElementById('cart-json').value = JSON.stringify(cart);
+    if (requestIdInput) requestIdInput.value = requestId;
+  });
+  const btn = document.getElementById('place-order-btn');
+  if (btn) btn.dataset.locked = btn.disabled ? '1' : '';
+
+  const ordersLinks = document.querySelectorAll('[data-orders-link]');
+  const menuInfo = document.getElementById('menu-info');
+  function showMenuWarning(message) {
+    const serverFlash = document.querySelector('.customer-wrap > .flash.info:not(#menu-info)');
+    const target = serverFlash || menuInfo;
+    if (!target) return;
+    if (target === menuInfo) menuInfo.hidden = false;
+    else if (menuInfo) menuInfo.hidden = true;
+    target.textContent = message;
+    target.tabIndex = -1;
+    target.focus({preventScroll: true});
+    target.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  }
+  function disableOrdersLinks() {
+    ordersLinks.forEach(link => {
+      link.classList.add('is-disabled');
+      link.setAttribute('aria-disabled', 'true');
+      link.removeAttribute('href');
+    });
+  }
+  ordersLinks.forEach(link => {
+    if (link.tagName !== 'A') {
+      link.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        link.click();
+      });
+    }
+    link.addEventListener('click', async function (event) {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      try {
+        const response = await fetch(link.getAttribute('href') || '/orders', {
+          cache: 'no-store', redirect: 'follow', headers: {'Accept': 'text/html'},
+        });
+        const finalPath = new URL(response.url).pathname;
+        if (response.ok && finalPath === '/orders') {
+          window.location.href = response.url;
+        } else if (finalPath === '/menu') {
+          disableOrdersLinks();
+          showMenuWarning('No orders yet for this table. Add items and place an order first.');
+        } else if (finalPath === '/') {
+          disableOrdersLinks();
+          showMenuWarning('Your session has expired. Please scan the QR code on your table again.');
+        } else if (response.status === 403) {
+          disableOrdersLinks();
+          showMenuWarning('This table was reset. Please scan the QR code again.');
+        } else {
+          showMenuWarning('Could not load orders right now. Please try again.');
+        }
+      } catch (e) {
+        showMenuWarning('Could not load orders right now. Please try again.');
+      }
+    });
+  });
+
+  // Veg-only filter (display only; existing cart untouched)
+  const vegToggle = document.getElementById('veg-only');
+  function applyVeg() {
+    const onlyVeg = vegToggle.checked;
+    cards.forEach(card => {
+      const hide = onlyVeg && card.dataset.veg !== '1';
+      card.hidden = hide;
+    });
+    document.querySelectorAll('[data-category-block]').forEach(block => {
+      const visible = Array.from(block.querySelectorAll('[data-menu-item]')).some(c => !c.hidden);
+      block.hidden = !visible;
+    });
+  }
+  try { vegToggle.checked = localStorage.getItem('vegOnly') === '1'; } catch (e) {}
+  vegToggle.addEventListener('change', function () {
+    try { localStorage.setItem('vegOnly', vegToggle.checked ? '1' : '0'); } catch (e) {}
+    applyVeg();
+  });
+  applyVeg();
+  render();
+})();

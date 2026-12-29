@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Orders · {{ table.name }}{% endblock %}
+{% block body %}
+<div class="customer-wrap" id="orders-root"
+     data-cart-key="cart:{{ table.id }}:{{ table.generation }}"
+     data-request-key="order-request:{{ table.id }}:{{ table.generation }}">
+  {% include "_flash.html" %}
+  <header class="table-head">
+    <div>
+      <p class="eyebrow">{{ table.name }}</p>
+      <h1>At your table</h1>
+    </div>
+    <div class="table-head-actions">
+      <a class="orders-link" href="/menu">← Back to menu</a>
+    </div>
+  </header>
+
+  {% if not viewer_is_orderer %}
+    {% if orders %}
+    <div class="notice">You can only see this table's orders — another phone is the orderer here. Please ask your friend who ordered the meal to add or change items for you. If you need to start a new order, please ask at the counter to free the table.</div>
+    {% else %}
+    <div class="notice">No one has ordered at this table yet, and another phone is marked as the orderer. Please ask at the counter to free the table, then scan the QR code again.</div>
+    {% endif %}
+  {% endif %}
+
+  <div class="bill-banner">
+    <span>Table bill so far <span class="small" style="opacity:.7;">(cancelled orders excluded)</span></span>
+    <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+      <strong>{{ currency_symbol }}{{ bill_total_cents | money }}</strong>
+      {% if orders %}
+      <a class="btn btn-outline btn-sm" href="/orders/receipt">Download table receipt</a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not orders %}
+  <div class="card empty-state">
+    {% if viewer_is_orderer %}
+    <p style="margin-bottom: 12px;">Nothing ordered yet at this table.</p>
+    <a class="btn" href="/menu">Open the menu</a>
+    {% else %}
+    <p>No one has ordered yet. Please ask at the counter to free the table, then scan the QR code again to start ordering.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="order-stack">
+    {% for order in orders %}
+    <article class="card order-card">
+      <div class="order-head">
+        <div>
+          <h2>Order #{{ order.id }}</h2>
+          <span class="small muted">{{ order.created_at | hhmm }}</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end;">
+          <span class="pill {{ order.status }}">{{ order.status | capitalize }}</span>
+          <a class="btn btn-outline btn-sm" href="/orders/{{ order.id }}/receipt">Download receipt</a>
+        </div>
+      </div>
+
+      <div class="order-lines">
+        {% for line in order.lines %}
+        <div class="line-row">
+          <div class="line-main">
+            <span class="line-qty">{{ line.qty }} ×</span>
+            <span>{{ line.name }}</span>
+            <span class="line-unit">{{ currency_symbol }}{{ line.unit_price_cents | money }} each</span>
+          </div>
+          <span class="line-total">{{ currency_symbol }}{{ line.line_total_cents | money }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="order-total">
+        <span>Order total</span>
+        <span>{{ currency_symbol }}{{ order.total_cents | money }}</span>
+      </div>
+
+      {% if order.can_edit_order %}
+      <div class="drinks-box">
+        <h3>Change this order</h3>
+        <p class="hint">You can change quantities or remove items for one minute after placing. After that, please get it changed from the counter.</p>
+        <form method="post" action="/orders/{{ order.id }}/items">
+          <input type="hidden" name="version" value="{{ order.version }}">
+          <div class="drinks-grid">
+            {% for line in order.lines if line.item_id is not none %}
+            <div class="drink-row">
+              <span>{{ line.name }} <span class="small muted">{{ currency_symbol }}{{ line.unit_price_cents | money }} each</span></span>
+              <div class="line-controls" style="gap: 6px;">
+                <input type="number" name="item_{{ line.item_id }}" value="{{ line.qty }}" min="1" max="20" inputmode="numeric" aria-label="Quantity for {{ line.name }}">
+                <button class="btn btn-danger btn-sm" type="submit"
+                        formaction="/orders/{{ order.id }}/items/{{ line.item_id }}/delete"
+                        formmethod="post" formnovalidate
+                        data-confirm="Remove {{ line.name }} from this order?">Delete</button>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+          <div class="drinks-foot"><button class="btn btn-sm" type="submit">Save changes</button></div>
+        </form>
+      </div>
+      {% elif order.is_owner and order.status == 'placed' %}
+      <p class="small muted" style="margin-top: 10px;">The one-minute change window has ended — please get it changed from the counter.</p>
+      {% elif order.is_owner and order.status == 'preparing' %}
+      <p class="small muted" style="margin-top: 10px;">This order is being prepared — please get it changed from the counter.</p>
+      {% elif order.is_owner and order.status == 'served' %}
+      <p class="small muted" style="margin-top: 10px;">Served — please get it changed from the counter if you need anything else.</p>
+      {% elif not order.is_owner %}
+      <p class="small muted" style="margin-top: 10px;">Placed by another phone — you can see this order, but only that phone can change it. Please ask at the counter if you need something.</p>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</div>
+<script src="/static/orders.js"></script>
+{% endblock %}

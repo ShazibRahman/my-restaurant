@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}{{ table.name }} · Menu{% endblock %}
+{% block body %}
+<div class="customer-wrap">
+  {% include "_flash.html" %}
+  <div class="flash info" id="menu-info" role="status" hidden></div>
+  <header class="table-head">
+    <div>
+      <p class="eyebrow">{{ table.name }}</p>
+      <h1>What shall we bring you?</h1>
+    </div>
+    <div class="table-head-actions">
+      {% if table_has_orders %}
+      <a class="orders-link" href="/orders" data-orders-link>View orders →</a>
+      {% else %}
+      <span class="orders-link is-disabled" role="button" tabindex="0" aria-disabled="true" data-orders-link title="No orders yet at this table" aria-label="View orders — no orders yet at this table">View orders →</span>
+      {% endif %}
+    </div>
+  </header>
+
+  {% if not is_orderer %}
+    {% if table_has_orders %}
+    <div class="notice">Another phone at your table placed the order. You can only view the menu and <a href="/orders" data-orders-link>this table's orders</a> — please ask your friend who ordered the meal to add items for you. If you need to start a new order, please ask at the counter to free the table.</div>
+    {% else %}
+    <div class="notice">No one has ordered at this table yet, but another phone is marked as the orderer. Please ask at the counter to free the table, then scan the QR code again.</div>
+    {% endif %}
+  {% endif %}
+
+  <div class="toolbar">
+    <label class="check"><input type="checkbox" id="veg-only"> Only vegetarian</label>
+  </div>
+
+  <nav class="cat-nav" aria-label="Menu sections">
+    {% for category in menu %}
+    <a href="#category-{{ category.id }}">{{ category.name }}</a>
+    {% endfor %}
+  </nav>
+
+  {% for category in menu %}
+  {% set drink_cat = category.name.strip() | lower in ['beverage', 'beverages', 'drink', 'drinks'] %}
+  <section class="category-block" id="category-{{ category.id }}" data-category-block>
+    <h2 class="cat-title">{{ category.name }}</h2>
+    <div class="dish-grid {{ 'compact' if drink_cat else '' }}">
+      {% for item in category.items %}
+      <article class="dish-card"
+               data-menu-item
+               data-item-id="{{ item.id }}"
+               data-name="{{ item.name }}"
+               data-price-cents="{{ item.price_cents }}"
+               data-veg="{{ 1 if item.is_veg else 0 }}">
+        {% if item.image_file %}
+        <img class="dish-img" src="{{ image_url(item.image_file) }}" alt="{{ item.name }}" loading="lazy">
+        {% else %}
+        <div class="dish-img empty" aria-hidden="true">{{ item.name[:1] }}</div>
+        {% endif %}
+        <div class="dish-body">
+          <div class="dish-top">
+            <div>
+              <div class="dish-name">
+                <span class="veg-mark {{ 'veg' if item.is_veg else 'nonveg' }}" title="{{ 'Vegetarian' if item.is_veg else 'Non-vegetarian' }}"></span><span class="sr-only">{{ 'VEG' if item.is_veg else 'NON-VEG' }}</span>
+                {{ item.name }}
+              </div>
+              {% if item.description %}<p class="dish-desc">{{ item.description }}</p>{% endif %}
+            </div>
+          </div>
+          <div class="dish-bottom">
+            <span class="price">{{ currency_symbol }}{{ item.price_cents | money }}</span>
+            <div class="stepper" aria-label="Quantity for {{ item.name }}">
+              <button type="button" data-dec aria-label="Remove one {{ item.name }}">−</button>
+              <span class="count" data-qty-display>0</span>
+              <button type="button" data-inc aria-label="Add one {{ item.name }}">+</button>
+            </div>
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+</div>
+
+<form id="cart-form" method="post" action="/orders"
+      data-cart-key="cart:{{ table.id }}:{{ table.generation }}"
+      data-request-key="order-request:{{ table.id }}:{{ table.generation }}"
+      data-currency-symbol="{{ currency_symbol }}"
+      data-empty="true">
+  <input type="hidden" name="cart" id="cart-json">
+  <input type="hidden" name="request_id" id="order-request-id">
+  <div class="cart-bar" role="region" aria-label="Your cart">
+    <div class="cart-lines" id="cart-lines"><div class="cart-empty">Your cart is empty — add something from the menu.</div></div>
+    <div class="cart-foot">
+      <div class="cart-total">
+        <span>Your total</span>
+        <strong id="cart-total">{{ currency_symbol }}0.00</strong>
+      </div>
+      <button class="btn" type="submit" id="place-order-btn" {% if not is_orderer %}disabled title="You can only view this table's menu — another phone is ordering"{% endif %}>
+        Place order
+      </button>
+    </div>
+  </div>
+</form>
+
+<script src="/static/menu.js"></script>
+{% endblock %}

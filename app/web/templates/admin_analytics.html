@@ -1,0 +1,167 @@
+{% extends "admin_base.html" %}
+{% block title %}Reports · Admin{% endblock %}
+{% block content %}
+{% macro bar_chart(bars, max_label, a) %}
+<svg class="chart-svg" viewBox="0 0 {{ a.chart_width }} {{ a.chart_height }}" role="img" aria-label="Sales bar chart">
+  <line x1="{{ a.plot_left }}" y1="{{ a.axis_y }}" x2="{{ a.right_x }}" y2="{{ a.axis_y }}" class="chart-axis"/>
+  {% for grid_y in a.grid_ys %}
+  <line x1="{{ a.plot_left }}" y1="{{ grid_y }}" x2="{{ a.right_x }}" y2="{{ grid_y }}" class="chart-grid"/>
+  {% endfor %}
+  <text x="{{ a.y_label_x }}" y="{{ a.y_max_label_y }}" text-anchor="end" class="chart-ylabel">{{ max_label }}</text>
+  <text x="{{ a.y_label_x }}" y="{{ a.y_zero_label_y }}" text-anchor="end" class="chart-ylabel">{{ currency_symbol }}0</text>
+  {% for bar in bars %}
+  <g>
+    <rect x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height if bar.height > 0 else 1 }}" rx="3"
+          class="chart-bar {{ 'muted' if bar.muted else '' }}">
+      <title>{{ bar.value_label }}</title>
+    </rect>
+    {% if bar.show_label %}
+    <text x="{{ bar.label_x }}" y="{{ a.x_label_y }}" text-anchor="middle" class="chart-xlabel">{{ bar.label }}</text>
+    {% endif %}
+  </g>
+  {% endfor %}
+</svg>
+{% endmacro %}
+
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Numbers</p>
+    <h1>Reports &amp; earnings</h1>
+    <p class="sub">Earnings count <strong>served</strong> orders by the time they were marked served; cancelled orders are excluded.</p>
+  </div>
+  <form method="get" action="{{ admin_base }}/analytics" class="analytics-filter">
+    <label for="report-date" class="small muted">View day</label>
+    <input class="input" id="report-date" type="date" name="date" value="{{ a.selected_date }}" style="width: 160px;">
+    <button class="btn btn-sm" type="submit">Show</button>
+    <a class="btn btn-outline btn-sm" href="{{ admin_base }}/analytics">Today</a>
+  </form>
+</div>
+
+<div class="kpi-grid">
+  <div class="card kpi-card">
+    <p class="eyebrow">Earnings · selected day</p>
+    <div class="kpi-value">{{ currency_symbol }}{{ a.day_earnings_cents | money }}</div>
+    <p class="kpi-sub">{{ a.selected_date_label }}</p>
+    <p class="kpi-foot">{{ a.day_orders_count }} served order{{ '' if a.day_orders_count == 1 else 's' }} · avg {{ currency_symbol }}{{ a.day_avg_cents | money }}</p>
+  </div>
+  <div class="card kpi-card">
+    <p class="eyebrow">Earnings · {{ a.month_label }}</p>
+    <div class="kpi-value">{{ currency_symbol }}{{ a.month_earnings_cents | money }}</div>
+    <p class="kpi-sub">Month to date</p>
+    <p class="kpi-foot">{{ a.month_orders_count }} served order{{ '' if a.month_orders_count == 1 else 's' }}</p>
+  </div>
+  <div class="card kpi-card">
+    <p class="eyebrow">Best seller · selected day</p>
+    {% if a.best_seller_day %}
+    <div class="kpi-value kpi-value-name">{{ a.best_seller_day.name }}</div>
+    <p class="kpi-sub">{{ a.best_seller_day.qty }} sold · {{ currency_symbol }}{{ a.best_seller_day.revenue_cents | money }}</p>
+    <p class="kpi-foot">{{ a.best_seller_day.share_pct }}% of day's served sales</p>
+    {% else %}
+    <div class="kpi-value kpi-value-name muted">No sales yet</div>
+    <p class="kpi-foot">Serve an order to rank best sellers.</p>
+    {% endif %}
+  </div>
+  <div class="card kpi-card">
+    <p class="eyebrow">Open right now</p>
+    <div class="kpi-value">{{ a.open_orders_count }}</div>
+    <p class="kpi-sub">order{{ '' if a.open_orders_count == 1 else 's' }} not served yet</p>
+    <p class="kpi-foot">{{ currency_symbol }}{{ a.open_orders_cents | money }} pending · <a href="{{ admin_base }}/orders">Open board →</a></p>
+  </div>
+</div>
+
+<div class="chart-grid-2">
+  <section class="card panel chart-card">
+    <div class="chart-head">
+      <div>
+        <h2>Last 14 days</h2>
+        <p class="hint">Daily earnings ending {{ a.selected_date }}</p>
+      </div>
+      <span class="pill stone">Max {{ a.daily_max_label }}</span>
+    </div>
+    {{ bar_chart(a.daily_bars, a.daily_max_label, a) }}
+  </section>
+  <section class="card panel chart-card">
+    <div class="chart-head">
+      <div>
+        <h2>Sales by hour</h2>
+        <p class="hint">{{ a.selected_date_label }}</p>
+      </div>
+      <span class="pill stone">Max {{ a.hourly_max_label }}</span>
+    </div>
+    {{ bar_chart(a.hourly_bars, a.hourly_max_label, a) }}
+  </section>
+</div>
+
+<div class="reports-bottom">
+  <section class="card panel cal-card">
+    <div class="cal-head">
+      <a class="btn btn-outline btn-sm" href="{{ admin_base }}/analytics?month={{ a.prev_month }}" aria-label="Previous month">←</a>
+      <h2>{{ a.month_label }}</h2>
+      <a class="btn btn-outline btn-sm" href="{{ admin_base }}/analytics?month={{ a.next_month }}" aria-label="Next month">→</a>
+    </div>
+    <div class="cal-grid cal-weekdays">
+      <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+    </div>
+    <div class="cal-grid cal-body">
+      {% for week in a.calendar_weeks %}
+        {% for cell in week %}
+          {% if cell is none %}
+          <div class="cal-cell empty"></div>
+          {% else %}
+          <a class="cal-cell {{ 'selected' if cell.is_selected else '' }} {{ 'today' if cell.is_today else '' }} {{ 'has-sales' if cell.earnings_cents > 0 else '' }}"
+             href="{{ admin_base }}/analytics?date={{ cell.date_iso }}&month={{ a.month }}"
+             title="{{ cell.date_iso }} · {{ cell.orders_count }} served order{{ '' if cell.orders_count == 1 else 's' }}">
+            <span class="cal-day">{{ cell.day }}{% if cell.is_today %}<span class="cal-today-tag">Today</span>{% endif %}</span>
+            {% if cell.orders_count > 0 %}
+            <span class="cal-earn">{{ currency_symbol }}{{ cell.earnings_cents | money }}</span>
+            <span class="cal-orders">{{ cell.orders_count }} order{{ '' if cell.orders_count == 1 else 's' }}</span>
+            {% endif %}
+          </a>
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+    </div>
+  </section>
+
+  <div class="best-stack">
+    <section class="card panel">
+      <h2>Best sellers · selected day</h2>
+      <p class="hint">{{ a.selected_date_label }}</p>
+      {% if a.best_sellers_day %}
+      <div class="best-list">
+        {% for s in a.best_sellers_day %}
+        <div class="best-row">
+          <span class="rank-badge">{{ loop.index }}</span>
+          <div class="best-main">
+            <div class="best-top"><strong>{{ s.name }}</strong><span class="num">{{ s.qty }} sold · {{ currency_symbol }}{{ s.revenue_cents | money }}</span></div>
+            <div class="share-track"><div class="share-fill" style="width: {{ s.share_pct }}%;"></div></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted small">No served orders for this day yet.</p>
+      {% endif %}
+    </section>
+
+    <section class="card panel">
+      <h2>Best sellers · {{ a.month_label }}</h2>
+      <p class="hint">By quantity sold, then revenue</p>
+      {% if a.best_sellers_month %}
+      <div class="best-list compact">
+        {% for s in a.best_sellers_month %}
+        <div class="best-row">
+          <span class="rank-badge">{{ loop.index }}</span>
+          <div class="best-main">
+            <div class="best-top"><strong>{{ s.name }}</strong><span class="num">{{ s.qty }} sold · {{ currency_symbol }}{{ s.revenue_cents | money }}</span></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted small">No served orders this month yet.</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}
