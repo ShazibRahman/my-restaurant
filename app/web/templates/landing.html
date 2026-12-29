@@ -1,5 +1,22 @@
 {% extends "base.html" %}
-{% block title %}Order at your table · My Restaurant{% endblock %}
+{% block title %}My Restaurant — Order at your table{% endblock %}
+{% block meta_description %}My Restaurant: scan the QR code on your table to order food and drinks from your phone — no app, no sign-up. Built by Shazib Rahman.{% endblock %}
+{% block head_extra %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Restaurant",
+  "name": "My Restaurant",
+  "url": "{{ request.app.state.public_base_url or request.base_url }}",
+  "servesCuisine": "Indian",
+  "creator": {
+    "@type": "Person",
+    "name": "Shazib Rahman",
+    "url": "https://github.com/ShazibRahman"
+  }
+}
+</script>
+{% endblock %}
 {% block body %}
 <div class="landing-wrap">
   <div class="card landing">
@@ -9,4 +26,7 @@
     <p>No app, no sign-up. Your phone becomes your menu — order food and drinks straight from the table, and we'll bring them over.</p>
   </div>
 </div>
+<footer class="landing-footer">
+  <p>Built by <a href="https://github.com/ShazibRahman" rel="author">Shazib Rahman</a>.</p>
+</footer>
 {% endblock %}

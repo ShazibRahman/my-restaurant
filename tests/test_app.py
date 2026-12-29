@@ -55,12 +55,31 @@ class HttpBase(unittest.TestCase):
 
 
 class CustomerAppTests(HttpBase):
+    def test_seo_endpoints(self):
+        c = self.client()
+        r = c.get("/robots.txt")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("User-agent: *", r.text)
+        self.assertIn("/sitemap.xml", r.text)
+        r = c.get("/sitemap.xml")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("<urlset", r.text)
+        self.assertIn("http://testserver/", r.text)
+
     def test_qr_scan_cookie_and_menu_render(self):
         from app.main import MAX_REQUEST_BODY_BYTES
         oversized = self.client().post(
             "/orders", content=b"", headers={"Content-Length": str(MAX_REQUEST_BODY_BYTES + 1)},
         )
         self.assertEqual(oversized.status_code, 413)
+
+        def huge_chunks():
+            chunk = b"x" * (1024 * 1024)
+            for _ in range(MAX_REQUEST_BODY_BYTES // len(chunk) + 2):
+                yield chunk
+
+        chunked = self.client().post("/orders", content=huge_chunks())
+        self.assertEqual(chunked.status_code, 413)
 
         fresh = self.client()
         r = fresh.get("/", follow_redirects=False)
@@ -99,11 +118,14 @@ class CustomerAppTests(HttpBase):
         self.assertIn('id="confirm-dialog"', html)
         self.assertIn('src="/static/confirm.js"', html)
         self.assertIn('data-confirm="Remove Biryani from this order?"', html)
+        self.assertIn('data-confirm-label="Remove item"', html)
         self.assertNotIn("window.confirm", html)
         js = self.client().get("/static/confirm.js")
         self.assertEqual(js.status_code, 200)
+        self.assertEqual(js.headers.get("cache-control"), "no-cache")
         self.assertIn("showModal", js.text)
         self.assertIn("requestSubmit", js.text)
+        self.assertIn("confirmLabel", js.text)
         self.assertNotIn("window.confirm", js.text)
 
     def test_order_version_hidden_and_stale_customer_form_rejected(self):
@@ -197,6 +219,7 @@ class CustomerAppTests(HttpBase):
         self.assertEqual(r.status_code, 303)
         self.assertEqual(r.headers["location"], "/orders?placed=1")
         placed_html = alice.get("/orders?placed=1").text
+        self.assertIn("Order placed — we'll bring it over.", placed_html)
         self.assertIn('<script src="/static/orders.js"></script>', placed_html)
         self.assertIn('history.replaceState(null, "", "/orders")', (STATIC_DIR / "orders.js").read_text())
 
@@ -648,7 +671,10 @@ class AdminAppTests(HttpBase):
 
         alice = self.scan()
         alice.post("/orders", data={"cart": json.dumps({str(self.ids["biryani"]): 1, str(self.ids["coke"]): 1})}, follow_redirects=False)
-        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "", f"item_{self.ids['coke']}": "1"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items", data={
+            f"item_{self.ids['biryani']}": "", f"item_{self.ids['coke']}": "1",
+            "reason": "Table asked to remove Biryani",
+        }, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertNotIn("err=", r.headers["location"])
         with self.app.state.database.new_session() as s:
@@ -705,6 +731,7 @@ class AdminAppTests(HttpBase):
         r = admin.get(f"/admin/analytics?date={other_month}")
         self.assertEqual(r.status_code, 200)
         self.assertIn(f'value="{other_month}"', r.text)
+        self.assertIn("No sales in this period yet.", r.text)
         self.assertEqual(admin.get("/admin/analytics?date=bad&month=bad").status_code, 200)
         self.assertEqual(admin.get("/admin/analytics?date=9999-12-25").status_code, 200)
         self.assertEqual(admin.get("/admin/analytics?date=0001-01-20").status_code, 200)
@@ -742,15 +769,21 @@ class AdminAppTests(HttpBase):
         self.assertIn(f'name="item_{self.ids["coke"]}"', r.text)
         self.assertIn(f'action="/admin/orders/1/items/{self.ids["coke"]}/delete"', r.text)
         self.assertIn('action="/admin/orders/1/items/add"', r.text)
+        self.assertIn('name="reason" maxlength="240" required', r.text)
         self.assertIn('min="1"', r.text)
         # stale admin status form from version 1 is rejected
         r = admin.post("/admin/orders/1/status", data={"new_status": "served", "version": "1"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertIn("changed in another window", unquote_plus(r.headers["location"]))
         # update biryani qty; delete coke with its explicit Delete button endpoint
-        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "3", f"item_{self.ids['coke']}": "1", "version": "2"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items", data={
+            f"item_{self.ids['biryani']}": "3", f"item_{self.ids['coke']}": "1", "version": "2",
+            "reason": "Table asked for extra Biryani",
+        }, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
-        r = admin.post(f"/admin/orders/1/items/{self.ids['coke']}/delete", data={"version": "3"}, follow_redirects=False)
+        r = admin.post(f"/admin/orders/1/items/{self.ids['coke']}/delete", data={
+            "version": "3", "reason": "Coke unavailable",
+        }, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
@@ -759,11 +792,14 @@ class AdminAppTests(HttpBase):
             self.assertEqual({ln.item_id: ln.qty for ln in order.lines}, {self.ids["biryani"]: 3})
         self.assertEqual(admin.get("/admin/tables").text.count('name="generation" value="1"'), 3)
         # cannot delete the last remaining line
-        r = admin.post(f"/admin/orders/1/items/{self.ids['biryani']}/delete", follow_redirects=False)
+        r = admin.post(f"/admin/orders/1/items/{self.ids['biryani']}/delete",
+                       data={"reason": "Trying to delete last line"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertIn("err=", r.headers["location"])
         # adding paneer via the add-item form works while placed/preparing
-        r = admin.post("/admin/orders/1/items/add", data={"item_id": str(self.ids["paneer"]), "qty": "1"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items/add", data={
+            "item_id": str(self.ids["paneer"]), "qty": "1", "reason": "Table asked to add Paneer",
+        }, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
@@ -777,7 +813,9 @@ class AdminAppTests(HttpBase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("No longer on menu", r.text)
         self.assertIn(f'name="item_{self.ids["biryani"]}" value="3"', r.text)
-        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "3"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items", data={
+            f"item_{self.ids['biryani']}": "3", "reason": "Menu item removed from menu",
+        }, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
@@ -792,12 +830,80 @@ class AdminAppTests(HttpBase):
         r = admin.get("/admin/orders/1/edit")
         self.assertEqual(r.status_code, 200)
         self.assertNotIn(f'action="/admin/orders/1/items"', r.text)
-        r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['paneer']}": "2"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items", data={
+            f"item_{self.ids['paneer']}": "2", "reason": "Late change",
+        }, follow_redirects=False)
         self.assertIn("err=", r.headers["location"])
-        r = admin.post(f"/admin/orders/1/items/{self.ids['paneer']}/delete", follow_redirects=False)
+        r = admin.post(f"/admin/orders/1/items/{self.ids['paneer']}/delete",
+                       data={"reason": "Late delete"}, follow_redirects=False)
         self.assertIn("err=", r.headers["location"])
-        r = admin.post("/admin/orders/1/items/add", data={"item_id": str(self.ids["coke"]), "qty": "1"}, follow_redirects=False)
+        r = admin.post("/admin/orders/1/items/add", data={
+            "item_id": str(self.ids["coke"]), "qty": "1", "reason": "Late add",
+        }, follow_redirects=False)
         self.assertIn("err=", r.headers["location"])
+
+    def test_admin_order_change_requires_reason_and_shows_note_to_customer(self):
+        alice = self.scan()
+        alice.post("/orders", data={"cart": json.dumps({
+            str(self.ids["biryani"]): 1, str(self.ids["coke"]): 1,
+        })}, follow_redirects=False)
+        admin = self.admin()
+        r = admin.post("/admin/orders/1/items", data={
+            f"item_{self.ids['biryani']}": "2", "version": "1",
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertIn("err=", r.headers["location"])
+        self.assertIn("reason", unquote_plus(r.headers["location"]).lower())
+        with self.app.state.database.new_session() as s:
+            from app.backend.services import OrderService
+            self.assertEqual({ln.item_id: ln.qty for ln in OrderService(s).get_admin_order(1).lines},
+                             {self.ids["biryani"]: 1, self.ids["coke"]: 1})
+        r = admin.post("/admin/orders/1/items", data={
+            f"item_{self.ids['biryani']}": "2", "version": "1",
+            "reason": "Table asked for an extra Biryani",
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertNotIn("err=", r.headers["location"])
+        html = alice.get("/orders").text
+        self.assertIn("Note from staff:", html)
+        self.assertIn("Table asked for an extra Biryani", html)
+        r = admin.post(f"/admin/orders/1/items/{self.ids['coke']}/delete", data={
+            "version": "2", "reason": "Coke is not available",
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        html = alice.get("/orders").text
+        self.assertIn("Coke is not available", html)
+        self.assertNotIn("Coke </span>", html)
+        r = admin.post("/admin/orders/1/items/add", data={
+            "item_id": str(self.ids["paneer"]), "qty": "1",
+        }, follow_redirects=False)
+        self.assertIn("err=", r.headers["location"])
+
+    def test_cancelled_only_table_hides_receipt_links(self):
+        alice = self.scan()
+        alice.post("/orders", data={"cart": json.dumps({str(self.ids["biryani"]): 1})}, follow_redirects=False)
+        admin = self.admin()
+        r = admin.post("/admin/orders/1/status", data={"new_status": "cancelled"}, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        orders_html = alice.get("/orders").text
+        self.assertIn("Order #1", orders_html)
+        self.assertNotIn("/orders/receipt", orders_html)
+        self.assertEqual(alice.get("/orders/receipt").status_code, 404)
+        tables_html = admin.get("/admin/tables").text
+        self.assertNotIn(f"/admin/tables/{self.ids['table_id']}/receipt", tables_html)
+
+    def test_app_shutdown_disposes_database(self):
+        with tempfile.TemporaryDirectory() as other:
+            app, _ = helpers.make_app(other)
+            called = []
+            original = app.state.database.dispose
+            def dispose():
+                called.append(True)
+                original()
+            app.state.database.dispose = dispose
+            with TestClient(app) as client:
+                self.assertEqual(client.get("/").status_code, 200)
+            self.assertEqual(called, [True])
 
     def test_admin_live_polling_endpoint(self):
         admin = self.admin()
@@ -990,6 +1096,8 @@ class AdminAppTests(HttpBase):
                 settings_html = c.get("/admin/settings").text
                 self.assertNotIn("Server address for QR links", settings_html)
                 self.assertNotIn('name="public_base_url"', settings_html)
+                self.assertIn('id="currency-preview-amount"', settings_html)
+                self.assertIn('id="currency-preview-line"', settings_html)
 
                 # default INR currency then change from admin settings
                 alice = TestClient(app)
