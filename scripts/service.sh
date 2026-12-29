@@ -10,6 +10,7 @@ STARTUP_LOG="$LOG_DIR/startup.log"
 CMD=(
   "$ROOT/.venv/bin/uvicorn" main:app
   --host 0.0.0.0 --port 8765 --workers 1
+  --proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-10.10.10.1}"
 )
 
 process_cmdline() {

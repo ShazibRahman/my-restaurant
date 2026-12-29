@@ -161,7 +161,8 @@ Runtime data lives in `data/` (gitignored): `restaurant.db`, `secret.key`, `uplo
 The service wrapper runs **one** uvicorn worker:
 
 ```bash
-.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8765 --workers 1
+.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8765 --workers 1 \
+  --proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-10.10.10.1}"
 ```
 
 - One worker already handles concurrent requests through FastAPI's threadpool, and SQLite serializes writes anyway.
