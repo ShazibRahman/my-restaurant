@@ -55,9 +55,14 @@ def _wrap(text: str, font: str, size: float, max_width: float) -> list[str]:
             lines.append(current)
             current = ""
         while pdfmetrics.stringWidth(word, font, size) > max_width and len(word) > 1:
-            cut = len(word) - 1
-            while cut > 1 and pdfmetrics.stringWidth(word[:cut], font, size) > max_width:
-                cut -= 1
+            lo, hi = 1, len(word)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if pdfmetrics.stringWidth(word[:mid], font, size) <= max_width:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            cut = max(1, lo)
             lines.append(word[:cut])
             word = word[cut:]
         current = word

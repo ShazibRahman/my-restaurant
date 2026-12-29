@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 
+from ..database import immediate_begin
 from ..exceptions import DomainValidationError
 from ..repositories import SettingsRepository
 from ..schemas import SettingsIn, SettingsOut
@@ -24,7 +25,7 @@ class SettingsService:
     def save_settings(self, data: SettingsIn) -> SettingsOut:
         if not isinstance(data, SettingsIn):
             raise DomainValidationError("Invalid currency settings.")
-        with self.session.begin():
+        with immediate_begin(self.session):
             self.repo.set("currency_code", data.currency_code)
             self.repo.set("currency_symbol", data.currency_symbol)
             return SettingsOut(currency_code=data.currency_code, currency_symbol=data.currency_symbol)

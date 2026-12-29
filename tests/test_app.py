@@ -104,6 +104,11 @@ class CustomerAppTests(HttpBase):
         self.assertIn("application/xml", sitemap.headers["content-type"])
         self.assertIn("<loc>http://testserver/</loc>", sitemap.text)
 
+    def test_menu_js_rotates_request_id_on_submitted_conflict(self):
+        r = self.client().get("/static/menu.js")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("already submitted", r.text)
+
     def test_custom_confirm_dialog_replaces_browser_confirm(self):
         alice = self.scan()
         cart = {str(self.ids["biryani"]): 1}
@@ -174,7 +179,7 @@ class CustomerAppTests(HttpBase):
         r = alice.post("/orders", data={"cart": different_cart, "request_id": rid}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertTrue(r.headers["location"].startswith("/menu?"))
-        self.assertIn("already+used", r.headers["location"])
+        self.assertIn("already+submitted", r.headers["location"])
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
             self.assertEqual(len(OrderService(s).get_admin_board().active), 1)
@@ -183,7 +188,7 @@ class CustomerAppTests(HttpBase):
         r = bob.post("/orders", data={"cart": cart, "request_id": rid}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertTrue(r.headers["location"].startswith("/menu?"))
-        self.assertIn("already+used", r.headers["location"])
+        self.assertIn("already+submitted", r.headers["location"])
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
             active = OrderService(s).get_admin_board().active
@@ -238,7 +243,7 @@ class CustomerAppTests(HttpBase):
         self.assertEqual(r.status_code, 403)
         r = sara.post("/orders/1/items", data={f"item_{self.ids['coke']}": "5"}, follow_redirects=False)
         self.assertEqual(r.status_code, 403)
-        self.assertIn("only view orders", r.text)
+        self.assertIn("Only the phone that placed this order can change it", r.text)
         self.assertIn("counter", r.text)
         r = sara.post(f"/orders/1/items/{self.ids['coke']}/delete", follow_redirects=False)
         self.assertEqual(r.status_code, 403)
@@ -388,7 +393,7 @@ class CustomerAppTests(HttpBase):
                 order.created_at = int(_time.time()) - 61
                 db_s.flush()
         page = alice.get("/orders").text
-        self.assertIn("one-minute change window has ended", page)
+        self.assertIn("one minute to change this order has passed", page)
         self.assertIn("counter", page)
         self.assertNotIn("Change this order", page)
         for call in (
@@ -878,7 +883,7 @@ class AdminAppTests(HttpBase):
         r = admin.post(f"/admin/tables/{self.ids['table_id']}/close", data={"return_to": "/admin/orders"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertTrue(r.headers["location"].startswith("/admin/orders?err="))
-        self.assertIn("not+served", r.headers["location"])
+        self.assertIn("have+not+been+served", r.headers["location"])
         self.assertIn("%231", r.headers["location"])
         self.assertEqual(alice.get("/orders").status_code, 200)
 

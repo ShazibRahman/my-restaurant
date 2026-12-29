@@ -18,9 +18,9 @@
 
   {% if not viewer_is_orderer %}
     {% if orders %}
-    <div class="notice">You can only see this table's orders — another phone is the orderer here. Please ask your friend who ordered the meal to add or change items for you. If you need to start a new order, please ask at the counter to free the table.</div>
+    <div class="notice">You can only see this table's orders — another phone is ordering here. Please ask your friend who ordered to add or change items for you. If you need to start a new order, ask at the counter to let your phone take over ordering.</div>
     {% else %}
-    <div class="notice">No one has ordered at this table yet, and another phone is marked as the orderer. Please ask at the counter to free the table, then scan the QR code again.</div>
+    <div class="notice">No one has ordered at this table yet, and another phone is marked as the orderer. Please ask at the counter to let your phone take over ordering, then scan the QR code again.</div>
     {% endif %}
   {% endif %}
 
@@ -40,7 +40,7 @@
     <p style="margin-bottom: 12px;">Nothing ordered yet at this table.</p>
     <a class="btn" href="/menu">Open the menu</a>
     {% else %}
-    <p>No one has ordered yet. Please ask at the counter to free the table, then scan the QR code again to start ordering.</p>
+    <p>No one has ordered yet. Please ask at the counter to let your phone take over ordering, then scan the QR code again to start ordering.</p>
     {% endif %}
   </div>
   {% endif %}
@@ -105,13 +105,13 @@
         </form>
       </div>
       {% elif order.is_owner and order.status == 'placed' %}
-      <p class="small muted" style="margin-top: 10px;">The one-minute change window has ended — please get it changed from the counter.</p>
+      <p class="small muted" style="margin-top: 10px;">The one minute to change this order has passed — please ask at the counter to change it.</p>
       {% elif order.is_owner and order.status == 'preparing' %}
-      <p class="small muted" style="margin-top: 10px;">This order is being prepared — please get it changed from the counter.</p>
+      <p class="small muted" style="margin-top: 10px;">This order is being prepared — please ask at the counter to change it.</p>
       {% elif order.is_owner and order.status == 'served' %}
-      <p class="small muted" style="margin-top: 10px;">Served — please get it changed from the counter if you need anything else.</p>
+      <p class="small muted" style="margin-top: 10px;">Served — this order can no longer be changed. Want something more? <a href="/menu">Order again from the menu</a>.</p>
       {% elif not order.is_owner %}
-      <p class="small muted" style="margin-top: 10px;">Placed by another phone — you can see this order, but only that phone can change it. Please ask at the counter if you need something.</p>
+      <p class="small muted" style="margin-top: 10px;">Placed by another phone — you can see this order, but only that phone can change it. Please ask at the counter to let your phone take over ordering.</p>
       {% endif %}
     </article>
     {% endfor %}

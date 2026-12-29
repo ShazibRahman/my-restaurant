@@ -5,6 +5,7 @@ import re
 import secrets
 from pathlib import Path
 
+from ..database import immediate_begin
 from ..repositories import SettingsRepository
 
 _ADMIN_PATH_RE = re.compile(r"/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*")
@@ -59,7 +60,7 @@ class AdminPathPolicy:
     def _persist(self, path: str) -> None:
         with self.database.new_session() as session:
             repo = SettingsRepository(session)
-            with session.begin():
+            with immediate_begin(session):
                 repo.set("admin_path", path)
 
     def resolve(self, *, explicit: str | None = None, env_path: str | None = None) -> str:
@@ -72,7 +73,7 @@ class AdminPathPolicy:
         else:
             with self.database.new_session() as session:
                 repo = SettingsRepository(session)
-                with session.begin():
+                with immediate_begin(session):
                     row = repo.get("admin_path")
                     path = (
                         self.normalize(row.value) if row is not None and row.value

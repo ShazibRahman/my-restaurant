@@ -20,9 +20,13 @@ class RequestBodyLimitMiddleware:
                 except ValueError:
                     content_length = None
                 break
-        if content_length is not None and content_length > self.max_bytes:
-            response = PlainTextResponse("Request body too large.", status_code=413)
-            await response(scope, receive, send)
+        if content_length is not None:
+            if content_length > self.max_bytes:
+                response = PlainTextResponse("Request body too large.", status_code=413)
+                await response(scope, receive, send)
+                return
+            # Size is already known, so stream the body without holding it in memory.
+            await self.app(scope, receive, send)
             return
         buffered = []
         received = 0

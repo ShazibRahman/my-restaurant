@@ -1,6 +1,7 @@
 import math
-import threading
 import time
+
+from .timed_store import TimedStore
 
 
 class InMemoryResetCooldown:
@@ -8,41 +9,25 @@ class InMemoryResetCooldown:
 
     def __init__(self, *, ttl_seconds: float = 120, max_entries: int = 10_000, clock=time.monotonic):
         self.ttl_seconds = ttl_seconds
-        self.max_entries = max_entries
-        self._clock = clock
-        self._entries: dict[str, float] = {}
-        self._lock = threading.Lock()
+        self._store = TimedStore(max_entries=max_entries, clock=clock)
 
-    def _prune(self, now: float) -> None:
-        expired = [key for key, until in self._entries.items() if until <= now]
-        for key in expired:
-            self._entries.pop(key, None)
-
-    def _remaining_locked(self, key: str, now: float) -> int:
-        until = self._entries.get(key)
+    def _remaining(self, until, now):
         if until is None or until <= now:
             return 0
         return max(1, int(math.ceil(until - now)))
 
     def remaining(self, key: str) -> int:
-        now = self._clock()
-        with self._lock:
-            self._prune(now)
-            return self._remaining_locked(key, now)
+        return self._store.read(key, self._remaining)
 
     def try_start(self, key: str) -> int:
-        now = self._clock()
-        with self._lock:
-            self._prune(now)
-            current = self._remaining_locked(key, now)
+        def step(until, now):
+            current = self._remaining(until, now)
             if current:
-                return current
-            self._entries[key] = now + self.ttl_seconds
-            while len(self._entries) > self.max_entries:
-                oldest = min(self._entries, key=self._entries.get)
-                self._entries.pop(oldest, None)
-            return 0
+                return current, until, until
+            until = now + self.ttl_seconds
+            return 0, until, until
+
+        return self._store.update(key, step)
 
     def clear(self, key: str) -> None:
-        with self._lock:
-            self._entries.pop(key, None)
+        self._store.delete(key)

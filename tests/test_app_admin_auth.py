@@ -149,6 +149,25 @@ class AdminAuthAppTests(unittest.TestCase):
                    headers={"Origin": "http://testserver"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
 
+    def test_cross_origin_post_allows_public_base_url_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _ = helpers.make_app(tmp, public_base_url="https://restaurant.example.com")
+            client = TestClient(app)
+            try:
+                r = client.post(
+                    "/admin/login", data={"username": "admin", "password": "s3cretpass"},
+                    headers={"Origin": "https://restaurant.example.com"}, follow_redirects=False,
+                )
+                self.assertEqual(r.status_code, 303)
+                r = client.post(
+                    "/admin/login", data={"username": "admin", "password": "s3cretpass"},
+                    headers={"Origin": "https://evil.example"}, follow_redirects=False,
+                )
+                self.assertEqual(r.status_code, 403)
+            finally:
+                client.close()
+                app.state.database.dispose()
+
     def test_request_limiter_429_and_static_skipped(self):
         self.app.state.request_limiter = RequestLimiter(limit=3, write_limit=2, window_seconds=60)
         c = self.client()

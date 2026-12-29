@@ -1,6 +1,7 @@
 import math
-import threading
 import time
+
+from .timed_store import TimedStore
 
 
 class RequestLimiter:
@@ -11,33 +12,21 @@ class RequestLimiter:
         self.limit = limit
         self.write_limit = write_limit
         self.window_seconds = window_seconds
-        self._clock = clock
-        self._buckets: dict[str, dict] = {}
-        self._lock = threading.Lock()
+        self._store = TimedStore(max_entries=10_000, clock=clock)
 
     def check(self, key: str, *, is_write: bool = False) -> int:
         """Record one request; returns 0 when allowed or retry-after seconds when limited."""
         bucket = f"{key}:{'w' if is_write else 'r'}"
         limit = self.write_limit if is_write else self.limit
-        now = self._clock()
-        with self._lock:
-            self._prune(now)
-            state = self._buckets.get(bucket)
+
+        def step(state, now):
             if state is None or now - state["start"] >= self.window_seconds:
-                self._buckets[bucket] = {"start": now, "count": 1}
-                while len(self._buckets) > 10_000:
-                    self._evict_oldest()
-                return 0
+                state = {"start": now, "count": 1}
+                return 0, state, now + self.window_seconds
             if state["count"] >= limit:
-                return max(1, int(math.ceil(self.window_seconds - (now - state["start"]))))
+                retry = max(1, int(math.ceil(self.window_seconds - (now - state["start"]))))
+                return retry, state, state["start"] + self.window_seconds
             state["count"] += 1
-            return 0
+            return 0, state, state["start"] + self.window_seconds
 
-    def _prune(self, now: float) -> None:
-        expired = [k for k, v in self._buckets.items() if now - v["start"] >= self.window_seconds]
-        for k in expired:
-            self._buckets.pop(k, None)
-
-    def _evict_oldest(self) -> None:
-        oldest = min(self._buckets, key=lambda k: self._buckets[k]["start"])
-        self._buckets.pop(oldest, None)
+        return self._store.update(bucket, step)

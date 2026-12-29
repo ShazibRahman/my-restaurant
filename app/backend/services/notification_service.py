@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 
+from ..database import immediate_begin
 from ..repositories import OrderRepository, SettingsRepository
 from ..schemas import AdminNotificationOut, AdminNotificationsOut
 
@@ -42,7 +43,7 @@ class NotificationService:
         self.settings = SettingsRepository(session)
 
     def ensure_initialized(self) -> None:
-        with self.session.begin():
+        with immediate_begin(self.session):
             if self.settings.get(self.READ_THROUGH_KEY) is not None:
                 return
             self.settings.set(self.READ_THROUGH_KEY, str(self.orders.max_id()))
@@ -52,7 +53,7 @@ class NotificationService:
             return notification_feed(self.orders, self.settings)
 
     def mark_all_read(self) -> int:
-        with self.session.begin():
+        with immediate_begin(self.session):
             latest = max(read_through(self.settings), self.orders.max_id())
             self.settings.set(self.READ_THROUGH_KEY, str(latest))
             return latest

@@ -12,7 +12,7 @@
 
 {% if not order.can_edit %}
 <div class="card panel">
-  <p class="muted">Order is {{ order.status }} and can no longer be edited.</p>
+  <p class="muted">This order is {{ order.status }} and can no longer be edited.</p>
 </div>
 {% else %}
 <form method="post" action="{{ admin_base }}/orders/{{ order.id }}/items" class="card panel">

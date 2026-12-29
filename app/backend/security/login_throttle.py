@@ -1,6 +1,7 @@
 import math
-import threading
 import time
+
+from .timed_store import TimedStore
 
 
 class LoginThrottle:
@@ -11,39 +12,18 @@ class LoginThrottle:
         self.max_attempts = max_attempts
         self.window_seconds = window_seconds
         self.lock_seconds = lock_seconds
-        self.max_entries = max_entries
-        self._clock = clock
-        self._states: dict[str, dict] = {}
-        self._lock = threading.Lock()
-
-    def _prune(self, now: float) -> None:
-        expired = [
-            key for key, state in self._states.items()
-            if state["locked_until"] <= now and now >= state["window_start"] + self.window_seconds
-        ]
-        for key in expired:
-            self._states.pop(key, None)
-
-    def _evict_oldest(self) -> None:
-        oldest = min(self._states, key=lambda key: self._states[key]["window_start"])
-        self._states.pop(oldest, None)
+        self._store = TimedStore(max_entries=max_entries, clock=clock)
 
     def locked_for(self, key: str) -> int:
-        now = self._clock()
-        with self._lock:
-            self._prune(now)
-            state = self._states.get(key)
-            if state is None:
+        def read(state, now):
+            if state is None or state["locked_until"] <= now:
                 return 0
-            if state["locked_until"] > now:
-                return max(1, int(math.ceil(state["locked_until"] - now)))
-            return 0
+            return max(1, int(math.ceil(state["locked_until"] - now)))
+
+        return self._store.read(key, read)
 
     def record_failure(self, key: str) -> None:
-        now = self._clock()
-        with self._lock:
-            self._prune(now)
-            state = self._states.get(key)
+        def step(state, now):
             if state is None or now >= state["window_start"] + self.window_seconds:
                 state = {"attempts": 0, "window_start": now, "locked_until": 0}
             state["attempts"] += 1
@@ -51,10 +31,12 @@ class LoginThrottle:
                 state["locked_until"] = now + self.lock_seconds
                 state["attempts"] = 0
                 state["window_start"] = now
-            self._states[key] = state
-            while len(self._states) > self.max_entries:
-                self._evict_oldest()
+            expires_at = max(
+                state["locked_until"], state["window_start"] + self.window_seconds
+            )
+            return None, state, expires_at
+
+        self._store.update(key, step)
 
     def record_success(self, key: str) -> None:
-        with self._lock:
-            self._states.pop(key, None)
+        self._store.delete(key)

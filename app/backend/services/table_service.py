@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
+from ..database import immediate_begin
 from ..exceptions import ConflictError, DomainValidationError, NotFoundError
 from ..models import DiningTable
 from ..repositories import OrderRepository, TableRepository
@@ -64,7 +65,7 @@ class TableService:
     def create_table(self, data: TableIn) -> int:
         if not isinstance(data, TableIn):
             raise DomainValidationError("Invalid table name.")
-        with self.session.begin():
+        with immediate_begin(self.session):
             if self.tables.get_by_name(data.name) is not None:
                 raise DomainValidationError("Table name already exists.")
             table = DiningTable(name=data.name, qr_token=self._new_qr_token(self.tables), generation=1)
@@ -75,7 +76,7 @@ class TableService:
         return self.orders.list_for_table_generation(table.id, table.generation, limit=None)
 
     def list_tables(self) -> list[TableOut]:
-        with self.session.begin():
+        with immediate_begin(self.session):
             tables = self.tables.list_tables()
             current_orders = self.orders.list_for_table_generations([(t.id, t.generation) for t in tables])
             grouped: dict[int, list] = {}
@@ -87,7 +88,7 @@ class TableService:
     def get_by_token(self, token: str) -> TableOut | None:
         if not isinstance(token, str) or not token:
             return None
-        with self.session.begin():
+        with immediate_begin(self.session):
             table = self.tables.get_by_token(token)
             if table is None:
                 return None
@@ -97,7 +98,7 @@ class TableService:
     def get_current(self, table_id: int, generation: int) -> TableOut | None:
         if not is_valid_id(table_id) or not is_valid_id(generation):
             return None
-        with self.session.begin():
+        with immediate_begin(self.session):
             table = self.tables.get_table(table_id)
             if table is None:
                 return None
@@ -113,7 +114,7 @@ class TableService:
 
     def reset_orderer(self, table_id: int, *, expected_generation: int | None = None) -> None:
         require_id(table_id, NotFoundError)
-        with self.session.begin():
+        with immediate_begin(self.session):
             table = self.tables.get_table(table_id)
             if table is None:
                 raise NotFoundError("Table not found.")
@@ -122,7 +123,7 @@ class TableService:
 
     def close_table(self, table_id: int, *, expected_generation: int | None = None) -> None:
         require_id(table_id, NotFoundError)
-        with self.session.begin():
+        with immediate_begin(self.session):
             table = self.tables.get_table(table_id)
             if table is None:
                 raise NotFoundError("Table not found.")
@@ -131,7 +132,7 @@ class TableService:
             if open_orders:
                 not_served = ", ".join(f"#{o.id} ({o.status})" for o in open_orders)
                 raise ConflictError(
-                    f"Cannot close {table.name} yet — these orders are not served: {not_served}. "
+                    f"Cannot close {table.name} yet — these orders have not been served: {not_served}. "
                     "Mark every order served (or cancel it) before closing the table."
                 )
             table.orderer_session_id = None
@@ -140,7 +141,7 @@ class TableService:
 
     def rotate_qr(self, table_id: int, *, expected_generation: int | None = None) -> str:
         require_id(table_id, NotFoundError)
-        with self.session.begin():
+        with immediate_begin(self.session):
             table = self.tables.get_table(table_id)
             if table is None:
                 raise NotFoundError("Table not found.")

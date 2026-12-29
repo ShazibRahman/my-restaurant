@@ -1,8 +1,11 @@
 """Scheduled cleanup of orphaned image files (S3 or local uploads)."""
 
+import fcntl
 import logging
 import os
 import threading
+from contextlib import contextmanager
+from pathlib import Path
 from datetime import datetime
 
 from croniter import croniter
@@ -39,13 +42,33 @@ def seconds_until_next_run(expression: str, now: datetime | None = None) -> floa
     return max(0.0, (target - now).total_seconds())
 
 
+@contextmanager
+def _cleanup_lock(db_path: str):
+    path = Path(db_path).with_name("image_cleanup.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def cleanup_orphan_images(app) -> dict:
-    with app.state.database.new_session() as session:
-        with session.begin():
-            referenced = set(MenuRepository(session).list_image_files())
-    removed = app.state.image_store.cleanup_orphans(
-        referenced, grace_seconds=cleanup_grace_seconds()
-    )
+    with _cleanup_lock(app.state.database.db_path) as acquired:
+        if not acquired:
+            logger.info("image_cleanup_skipped reason=lock_held")
+            return {"referenced": 0, "removed": 0, "removed_names": [], "skipped": True}
+        with app.state.database.new_session() as session:
+            with session.begin():
+                referenced = set(MenuRepository(session).list_image_files())
+        removed = app.state.image_store.cleanup_orphans(
+            referenced, grace_seconds=cleanup_grace_seconds()
+        )
     logger.info(
         "image_cleanup referenced=%d removed=%d",
         len(referenced), len(removed),

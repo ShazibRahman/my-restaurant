@@ -1,3 +1,4 @@
+import fcntl
 import io
 import os
 import tempfile
@@ -190,6 +191,22 @@ class ImageCleanupTests(unittest.TestCase):
                 self.assertTrue((uploads / thumb_name(key)).exists())
                 self.assertFalse(old_orphan.exists())
                 self.assertTrue(fresh_orphan.exists())
+            finally:
+                app.state.database.dispose()
+
+    def test_cleanup_skips_when_lock_is_held_by_another_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _root = helpers.make_app(tmp)
+            try:
+                orphan = app.state.upload_dir / ("c" * 32 + ".jpg")
+                orphan.write_bytes(b"image")
+                lock_path = Path(app.state.database.db_path).with_name("image_cleanup.lock")
+                with open(lock_path, "w") as lock_file:
+                    fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    result = cleanup_orphan_images(app)
+                self.assertTrue(result.get("skipped"))
+                self.assertEqual(result["removed"], 0)
+                self.assertTrue(orphan.exists())
             finally:
                 app.state.database.dispose()
 

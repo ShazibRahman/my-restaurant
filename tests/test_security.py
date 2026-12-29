@@ -1,7 +1,7 @@
 import threading
 import unittest
 
-from app.backend.security import LoginThrottle, PasswordHasher, RequestLimiter
+from app.backend.security import LoginThrottle, PasswordHasher, RequestBodyLimitMiddleware, RequestLimiter
 
 
 class FakeClock:
@@ -69,10 +69,10 @@ class LoginThrottleTests(unittest.TestCase):
                                  max_entries=3, clock=clock)
         for i in range(5):
             throttle.record_failure(f"user-{i}")
-        self.assertLessEqual(len(throttle._states), 3)
+        self.assertLessEqual(len(throttle._store), 3)
         clock.advance(61)
         self.assertEqual(throttle.locked_for("new-user"), 0)
-        self.assertEqual(len(throttle._states), 0)
+        self.assertEqual(len(throttle._store), 0)
 
 
 class RequestLimiterTests(unittest.TestCase):
@@ -81,10 +81,10 @@ class RequestLimiterTests(unittest.TestCase):
         limiter = RequestLimiter(window_seconds=60, clock=clock)
         for i in range(10_005):
             limiter.check(f"ip-{i}")
-        self.assertLessEqual(len(limiter._buckets), 10_000)
+        self.assertLessEqual(len(limiter._store), 10_000)
         clock.advance(61)
         limiter.check("fresh")
-        self.assertEqual(list(limiter._buckets), ["fresh:r"])
+        self.assertEqual(len(limiter._store), 1)
 
 
 class ThreadSafetyTests(unittest.TestCase):
@@ -161,6 +161,37 @@ class ThreadSafetyTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(len(outputs), 8)
         self.assertTrue(all(pdf.startswith(b"%PDF-") for pdf in outputs))
+
+
+class RequestBodyLimitMiddlewareTests(unittest.TestCase):
+    def _client(self, max_bytes=10):
+        from starlette.applications import Starlette
+        from starlette.responses import PlainTextResponse
+        from starlette.routing import Route
+        from starlette.testclient import TestClient
+
+        async def echo(request):
+            await request.body()
+            return PlainTextResponse("ok")
+
+        app = Starlette(routes=[Route("/", echo, methods=["POST"])])
+        app.add_middleware(RequestBodyLimitMiddleware, max_bytes=max_bytes)
+        return TestClient(app)
+
+    def test_rejects_oversized_body(self):
+        client = self._client(10)
+        response = client.post("/", content=b"x" * 11)
+        self.assertEqual(response.status_code, 413)
+
+    def test_allows_body_at_limit(self):
+        client = self._client(10)
+        response = client.post("/", content=b"x" * 10)
+        self.assertEqual(response.status_code, 200)
+
+    def test_rejects_chunked_oversized_body(self):
+        client = self._client(10)
+        response = client.post("/", content=(b"x" * 6 for _ in range(2)))
+        self.assertEqual(response.status_code, 413)
 
 
 if __name__ == "__main__":
