@@ -4,6 +4,7 @@ from sqlalchemy import ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base
+from .order_status import PLACED
 
 if TYPE_CHECKING:
     from .dining_table import DiningTable
@@ -22,7 +23,7 @@ class Order(Base):
     generation: Mapped[int] = mapped_column(Integer, nullable=False)
     session_id: Mapped[str] = mapped_column(String(64), nullable=False)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="placed")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default=PLACED)
     total_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[int] = mapped_column(Integer, nullable=False)

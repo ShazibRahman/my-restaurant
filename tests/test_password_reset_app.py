@@ -137,6 +137,21 @@ class PasswordResetAppTests(unittest.TestCase):
         self.assertEqual(limited.status_code, 429)
         self.assertIn("retry-after", {k.lower() for k in limited.headers})
 
+    def test_reset_rejections_keep_log_events_and_render_statuses(self):
+        client = self.client()
+        with self.assertLogs("restaurant.auth", level="INFO") as logs:
+            bad_email = client.post("/admin/forgot-password", data={"email": "not-an-email"},
+                                    follow_redirects=False)
+            bad_token = client.post("/admin/reset-password", data={
+                "token": "bad-token", "new_password": "newpass123",
+                "confirm_password": "newpass123",
+            }, follow_redirects=False)
+        self.assertEqual(bad_email.status_code, 303)
+        self.assertEqual(bad_token.status_code, 400)
+        output = "\n".join(logs.output)
+        self.assertIn("password_reset_rejected", output)
+        self.assertIn("password_reset_failed", output)
+
     def test_send_failure_deletes_created_token_and_stays_generic(self):
         client = self.client()
         self.sender.fail = RuntimeError("smtp down")

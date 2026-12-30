@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from ..database import immediate_begin
 from ..exceptions import ConflictError, DomainValidationError, ForbiddenError, NotFoundError
 from ..models import Order, OrderItem
+from ..models.order_status import CANCELLED, PLACED
 from ..repositories import MenuRepository, OrderRepository, TableRepository
 from ..schemas._validators import clean_request_id, is_valid_id, require_id
 from ..schemas import (
@@ -132,7 +133,7 @@ class OrderService:
             ]
             order = Order(
                 table_id=table_id, generation=table.generation, session_id=session_id,
-                request_id=request_id, status="placed",
+                request_id=request_id, status=PLACED,
                 total_cents=order_total_cents(lines),
                 created_at=now, updated_at=now, lines=lines,
             )
@@ -332,7 +333,7 @@ class OrderService:
                 raise NotFoundError("Table sitting not found.")
             orders = [
                 o for o in self.orders.list_for_table_generation(table_id, generation, limit=None)
-                if o.status != "cancelled"
+                if o.status != CANCELLED
             ]
             if not orders:
                 raise NotFoundError("No orders for this table yet.")

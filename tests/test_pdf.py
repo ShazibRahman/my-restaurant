@@ -39,7 +39,7 @@ class ReceiptPdfTests(unittest.TestCase):
         self.assertGreater(len(pdf), 1000)
 
     def test_safe_filename_and_fallback_currency(self):
-        from app.web.dependencies import safe_filename_part
+        from app.web.pdf import safe_filename_part
         self.assertEqual(safe_filename_part('Table 1"\nmalicious/../x'), "Table-1-malicious-..-x")
         self.assertEqual(safe_filename_part("   ", "table"), "table")
         fallback = ReceiptStyle(regular="Helvetica", bold="Helvetica-Bold", rupee_supported=False)

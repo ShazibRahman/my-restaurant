@@ -56,7 +56,7 @@ class HttpBase(unittest.TestCase):
 
 class CustomerAppTests(HttpBase):
     def test_qr_scan_cookie_and_menu_render(self):
-        from app.main import MAX_REQUEST_BODY_BYTES
+        from app.backend.config import MAX_REQUEST_BODY_BYTES
         oversized = self.client().post(
             "/orders", content=b"", headers={"Content-Length": str(MAX_REQUEST_BODY_BYTES + 1)},
         )
@@ -651,6 +651,41 @@ class AdminAppTests(HttpBase):
         self.assertEqual(r.status_code, 303)
         self.assertFalse((self.app.state.upload_dir / temp_img).exists())
         self.assertFalse((self.app.state.upload_dir / (temp_img[:-4] + "-thumb.jpg")).exists())
+
+    def test_menu_forms_keep_error_messages_and_log_events(self):
+        admin = self.admin()
+        with self.assertLogs("restaurant.menu", level="INFO") as logs:
+            bad = admin.post("/admin/categories", data={
+                "name": "Dessert", "sort_order": "bad",
+            }, follow_redirects=False)
+            ok = admin.post("/admin/categories", data={
+                "name": "Dessert", "sort_order": "5", "is_active": "on",
+            }, follow_redirects=False)
+        self.assertEqual(bad.status_code, 303)
+        self.assertEqual(unquote_plus(bad.headers["location"]).split("err=", 1)[1],
+                         "Sort order must be a whole number.")
+        self.assertEqual(ok.status_code, 303)
+        self.assertIn("ok=Category+added.", ok.headers["location"])
+        output = "\n".join(logs.output)
+        self.assertIn("menu_category_create_rejected", output)
+        self.assertIn("menu_category_created", output)
+
+    def test_admin_order_and_table_events_use_module_loggers(self):
+        admin = self.admin()
+        with self.assertLogs("restaurant.tables", level="INFO") as table_logs:
+            table = admin.post("/admin/tables", data={"name": "Logger Table"},
+                               follow_redirects=False)
+        self.assertEqual(table.status_code, 303)
+        self.assertIn("table_created", "\n".join(table_logs.output))
+
+        customer = self.scan()
+        customer.post("/orders", data={"cart": json.dumps({str(self.ids["biryani"]): 1})},
+                      follow_redirects=False)
+        with self.assertLogs("restaurant.orders", level="INFO") as order_logs:
+            status = admin.post("/admin/orders/1/status", data={"new_status": "preparing"},
+                                follow_redirects=False)
+        self.assertEqual(status.status_code, 303)
+        self.assertIn("order_status_changed", "\n".join(order_logs.output))
 
     def test_blank_price_and_blank_qty_handling(self):
         admin = self.admin()

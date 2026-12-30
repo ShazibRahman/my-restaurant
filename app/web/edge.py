@@ -18,7 +18,7 @@ from ..backend.exceptions import (
     NotFoundError,
 )
 from ..backend.security import RequestBodyLimitMiddleware
-from .dependencies import render
+from .rendering import render
 
 logger = logging.getLogger("restaurant")
 
@@ -120,8 +120,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         return _security_headers(response)
 
     def _error_page(request: Request, status_code: int, message: str):
-        with request.app.state.database.new_session() as session:
-            return render(request, session, "error.html", {"message": message}, status_code=status_code)
+        return render(request, "error.html", {"message": message}, status_code=status_code)
 
     @app.exception_handler(CustomerAuthError)
     async def customer_auth_handler(request: Request, exc: CustomerAuthError):

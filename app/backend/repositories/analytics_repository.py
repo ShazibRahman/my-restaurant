@@ -2,6 +2,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Order
+from ..models.order_status import SERVED
 
 
 class AnalyticsRepository:
@@ -12,7 +13,7 @@ class AnalyticsRepository:
         stmt = (
             select(Order)
             .where(
-                Order.status == "served",
+                Order.status == SERVED,
                 Order.updated_at >= start_ts,
                 Order.updated_at < end_ts,
             )

@@ -7,12 +7,12 @@ from sqlalchemy.orm import Session
 from ..database import immediate_begin
 from ..exceptions import ConflictError, DomainValidationError, NotFoundError
 from ..models import DiningTable
+from ..models.order_status import CANCELLED, OPEN_STATUSES
 from ..repositories import OrderRepository, TableRepository
 from ..schemas import TableIn, TableOut
 from ..schemas._validators import is_valid_id, require_id
 
 AUTO_RELEASE_AFTER_SECONDS = 60 * 60
-_OPEN_STATUSES = ("placed", "preparing")
 
 
 def table_out(table: DiningTable, totals: tuple[int, int] = (0, 0),
@@ -27,7 +27,7 @@ def table_out(table: DiningTable, totals: tuple[int, int] = (0, 0),
 
 def release_if_idle(table: DiningTable, orders: list, now: int) -> bool:
     """Auto-open a fresh sitting once every order is terminal and the latest is >= 1 hour old."""
-    if not orders or any(o.status in _OPEN_STATUSES for o in orders):
+    if not orders or any(o.status in OPEN_STATUSES for o in orders):
         return False
     if now - max(o.updated_at for o in orders) < AUTO_RELEASE_AFTER_SECONDS:
         return False
@@ -36,13 +36,19 @@ def release_if_idle(table: DiningTable, orders: list, now: int) -> bool:
     return True
 
 
-def table_snapshot(table: DiningTable, orders: list, now: int) -> TableOut:
+def table_snapshot(table: DiningTable, orders: list) -> TableOut:
+    """Pure display snapshot; never mutates the table."""
+    total = sum(o.total_cents for o in orders if o.status != CANCELLED)
+    open_count = sum(1 for o in orders if o.status in OPEN_STATUSES)
+    has_billable = any(o.status != CANCELLED for o in orders)
+    return table_out(table, (total, open_count), has_billable_orders=has_billable)
+
+
+def current_table_out(table: DiningTable, orders: list, now: int) -> TableOut:
+    """Resolve lazy auto-open, then return the display snapshot."""
     if release_if_idle(table, orders, now):
         return table_out(table)
-    total = sum(o.total_cents for o in orders if o.status != "cancelled")
-    open_count = sum(1 for o in orders if o.status in _OPEN_STATUSES)
-    has_billable = any(o.status != "cancelled" for o in orders)
-    return table_out(table, (total, open_count), has_billable_orders=has_billable)
+    return table_snapshot(table, orders)
 
 
 class TableService:
@@ -83,7 +89,7 @@ class TableService:
             for order in current_orders:
                 grouped.setdefault(order.table_id, []).append(order)
             now = self._now()
-            return [table_snapshot(table, grouped.get(table.id, []), now) for table in tables]
+            return [current_table_out(table, grouped.get(table.id, []), now) for table in tables]
 
     def get_by_token(self, token: str) -> TableOut | None:
         if not isinstance(token, str) or not token:
@@ -92,8 +98,7 @@ class TableService:
             table = self.tables.get_by_token(token)
             if table is None:
                 return None
-            release_if_idle(table, self._current_sitting_orders(table), self._now())
-            return table_out(table)
+            return current_table_out(table, self._current_sitting_orders(table), self._now())
 
     def get_current(self, table_id: int, generation: int) -> TableOut | None:
         if not is_valid_id(table_id) or not is_valid_id(generation):
@@ -102,10 +107,10 @@ class TableService:
             table = self.tables.get_table(table_id)
             if table is None:
                 return None
-            release_if_idle(table, self._current_sitting_orders(table), self._now())
+            result = current_table_out(table, self._current_sitting_orders(table), self._now())
             if table.generation != generation:
                 return None
-            return table_out(table)
+            return result
 
     @staticmethod
     def _require_generation(table: DiningTable, expected_generation: int | None) -> None:

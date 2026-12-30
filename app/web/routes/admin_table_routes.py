@@ -1,9 +1,7 @@
 import logging
 
 from fastapi import APIRouter, Form, Request
-from pydantic import ValidationError as PydanticValidationError
 
-from ...backend.exceptions import ConflictError, DomainValidationError
 from ...backend.media import QrService
 from ...backend.schemas import TableIn
 from ..dependencies import (
@@ -11,13 +9,12 @@ from ..dependencies import (
     AdminCtx,
     OrderSvc,
     TableSvc,
-    first_validation_message,
     parse_version,
-    redirect_to,
-    render_admin,
     safe_return_to,
-    table_receipt_pdf_response,
 )
+from ..form_action import execute_action
+from ..pdf import table_receipt_pdf_response
+from ..rendering import render_admin
 
 router = APIRouter()
 logger = logging.getLogger("restaurant.tables")
@@ -33,67 +30,64 @@ def admin_tables(request: Request, ctx: AdminCtx, tables: TableSvc):
 
 @router.post("/tables")
 def admin_table_create(request: Request, ctx: AdminCtx, tables: TableSvc, name: str = Form("")):
-    client_ip = request.client.host if request.client else "unknown"
-    try:
-        data = TableIn(name=name)
-    except PydanticValidationError as exc:
-        logger.warning("%s - table_create_rejected admin=%r error=%s",
-                       client_ip, ctx.admin.username, first_validation_message(exc))
-        return redirect_to(admin_url(request, "/tables"), err=first_validation_message(exc))
-    try:
-        table_id = tables.create_table(data)
-    except DomainValidationError as exc:
-        logger.warning("%s - table_create_rejected admin=%r error=%s",
-                       client_ip, ctx.admin.username, exc)
-        return redirect_to(admin_url(request, "/tables"), err=str(exc))
-    logger.info("%s - table_created table_id=%s admin=%r", client_ip, table_id, ctx.admin.username)
-    return redirect_to(admin_url(request, "/tables"), ok="Table added.")
+    path = admin_url(request, "/tables")
+
+    def parse():
+        return TableIn(name=name)
+
+    def action(data):
+        tables.create_table(data)
+
+    return execute_action(
+        request, event="table_created", parse=parse, action=action,
+        ok_path=path, ok_message="Table added.", error_path=path, actor=ctx.admin.username,
+        log=logger,
+    )
 
 
 @router.post("/tables/{table_id}/reset-orderer")
 def admin_table_reset_orderer(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                               return_to: str = Form(""), generation: str | None = Form(None)):
     target = safe_return_to(request, return_to)
-    client_ip = request.client.host if request.client else "unknown"
-    try:
+
+    def action(_data):
         tables.reset_orderer(table_id, expected_generation=parse_version(generation))
-    except ConflictError as exc:
-        logger.warning("%s - table_reset_orderer_rejected table_id=%s admin=%r error=%s",
-                       client_ip, table_id, ctx.admin.username, exc)
-        return redirect_to(target, err=str(exc))
-    logger.info("%s - table_orderer_reset table_id=%s admin=%r",
-                client_ip, table_id, ctx.admin.username)
-    return redirect_to(target, ok="Table orderer reset.")
+
+    return execute_action(
+        request, event="table_orderer_reset", action=action,
+        ok_path=target, ok_message="Table orderer reset.", error_path=target,
+        actor=ctx.admin.username, log=logger,
+    )
 
 
 @router.post("/tables/{table_id}/close")
 def admin_table_close(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                       return_to: str = Form(""), generation: str | None = Form(None)):
     target = safe_return_to(request, return_to)
-    client_ip = request.client.host if request.client else "unknown"
-    try:
+
+    def action(_data):
         tables.close_table(table_id, expected_generation=parse_version(generation))
-    except ConflictError as exc:
-        logger.warning("%s - table_close_rejected table_id=%s admin=%r error=%s",
-                       client_ip, table_id, ctx.admin.username, exc)
-        return redirect_to(target, err=str(exc))
-    logger.info("%s - table_closed table_id=%s admin=%r", client_ip, table_id, ctx.admin.username)
-    return redirect_to(target, ok="Table closed for a new group.")
+
+    return execute_action(
+        request, event="table_closed", action=action,
+        ok_path=target, ok_message="Table closed for a new group.", error_path=target,
+        actor=ctx.admin.username, log=logger,
+    )
 
 
 @router.post("/tables/{table_id}/rotate-qr")
 def admin_table_rotate_qr(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                           generation: str | None = Form(None)):
-    client_ip = request.client.host if request.client else "unknown"
-    try:
+    path = admin_url(request, "/tables")
+
+    def action(_data):
         tables.rotate_qr(table_id, expected_generation=parse_version(generation))
-    except ConflictError as exc:
-        logger.warning("%s - table_rotate_qr_rejected table_id=%s admin=%r error=%s",
-                       client_ip, table_id, ctx.admin.username, exc)
-        return redirect_to(admin_url(request, "/tables"), err=str(exc))
-    logger.info("%s - table_qr_rotated table_id=%s admin=%r",
-                client_ip, table_id, ctx.admin.username)
-    return redirect_to(admin_url(request, "/tables"), ok="QR rotated — reprint this table's new QR.")
+
+    return execute_action(
+        request, event="table_qr_rotated", action=action,
+        ok_path=path, ok_message="QR rotated — reprint this table's new QR.", error_path=path,
+        actor=ctx.admin.username, log=logger,
+    )
 
 
 @router.get("/tables/{table_id}/receipt")

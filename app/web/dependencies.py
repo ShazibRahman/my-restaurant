@@ -1,19 +1,13 @@
-"""Web-layer FastAPI dependencies, auth guards, and template rendering helpers."""
+"""Web-layer FastAPI dependencies, auth guards, and URL/form helpers."""
 
-import re
-from dataclasses import dataclass
-from datetime import datetime
-from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlencode
 
 from fastapi import Depends, Request
-from fastapi.responses import RedirectResponse, Response
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from ..backend.exceptions import AdminAuthError, CustomerAuthError
-from ..backend.money import format_money
 from ..backend.schemas import AdminUserOut, SettingsOut, TableOut
 from ..backend.services import (
     AdminAuthService,
@@ -26,13 +20,11 @@ from ..backend.services import (
     SettingsService,
     TableService,
 )
+from .admin_context import AdminContext
 from .admin_session import AdminSession
 from .customer_session import CustomerSession
 from .customer_session_data import CustomerSessionData
-
-WEB_DIR = Path(__file__).resolve().parent
-TEMPLATES_DIR = WEB_DIR / "templates"
-STATIC_DIR = WEB_DIR / "static"
+from .rendering import admin_base
 
 
 def admin_session(request: Request, session: Session) -> AdminUserOut | None:
@@ -44,13 +36,6 @@ def admin_session(request: Request, session: Session) -> AdminUserOut | None:
 
 def is_admin(request: Request, session: Session) -> bool:
     return admin_session(request, session) is not None
-
-
-@dataclass(frozen=True)
-class AdminContext:
-    session: Session
-    admin: AdminUserOut
-    settings: SettingsOut
 
 
 def get_db(request: Request):
@@ -140,10 +125,6 @@ async def form_dict(request: Request) -> dict:
     return dict(await request.form())
 
 
-def admin_base(request: Request) -> str:
-    return request.app.state.admin_path
-
-
 def admin_url(request: Request, path: str = "") -> str:
     return admin_base(request).rstrip("/") + path
 
@@ -173,85 +154,3 @@ def parse_version(value) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return -1
-
-
-def _money(cents: int) -> str:
-    return format_money(cents)
-
-
-def _hhmm(ts: int) -> str:
-    return datetime.fromtimestamp(ts).strftime("%H:%M")
-
-
-def templates_for() -> Jinja2Templates:
-    templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
-    templates.env.filters["money"] = _money
-    templates.env.filters["hhmm"] = _hhmm
-    return templates
-
-
-def _render(request: Request, session: Session, name: str, context: dict | None, *,
-            status_code: int, admin_user: AdminUserOut | None, settings: SettingsOut | None) -> Response:
-    settings = settings or SettingsService(session).get_settings()
-    ctx: dict = {
-        "admin_base": admin_base(request),
-        "admin_logged_in": admin_user is not None,
-        "admin_username": admin_user.username if admin_user is not None else None,
-        "err": request.query_params.get("err"),
-        "ok": request.query_params.get("ok"),
-        "info": request.query_params.get("info"),
-        "settings": settings,
-        "currency_symbol": settings.currency_symbol,
-        "image_url": request.app.state.image_store.url,
-        "password_reset_enabled": getattr(request.app.state, "email_sender", None) is not None,
-    }
-    ctx.update(context or {})
-    return request.app.state.templates.TemplateResponse(request, name, ctx, status_code=status_code)
-
-
-def render(request: Request, session: Session, name: str, context: dict | None = None, *, status_code: int = 200):
-    return _render(request, session, name, context, status_code=status_code, admin_user=None, settings=None)
-
-
-def render_admin(request: Request, ctx: AdminContext, name: str, context: dict | None = None, *,
-                 status_code: int = 200):
-    return _render(
-        request, ctx.session, name, context, status_code=status_code,
-        admin_user=ctx.admin, settings=ctx.settings,
-    )
-
-
-def safe_filename_part(value: str, fallback: str = "table") -> str:
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", value or "").strip("-.")
-    return slug[:60] or fallback
-
-
-def pdf_response(content: bytes, filename: str, *, inline: bool = False):
-    from fastapi.responses import Response
-
-    disposition = "inline" if inline else "attachment"
-    return Response(
-        content=content,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
-    )
-
-
-def order_receipt_pdf_response(receipt, settings, *, inline: bool = False):
-    from ..backend.media import ReceiptPdfService
-
-    return pdf_response(
-        ReceiptPdfService.order_pdf(receipt, settings),
-        f"receipt-order-{receipt.order_id}.pdf",
-        inline=inline,
-    )
-
-
-def table_receipt_pdf_response(receipt, settings, *, inline: bool = False):
-    from ..backend.media import ReceiptPdfService
-
-    return pdf_response(
-        ReceiptPdfService.table_pdf(receipt, settings),
-        f"table-receipt-{safe_filename_part(receipt.table_name)}-sitting-{receipt.generation}.pdf",
-        inline=inline,
-    )

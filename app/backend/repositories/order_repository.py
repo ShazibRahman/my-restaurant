@@ -2,6 +2,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import Order, OrderStaffNote
+from ..models.order_status import CANCELLED, FINISHED_STATUSES, OPEN_STATUSES
 
 
 class OrderRepository:
@@ -41,7 +42,7 @@ class OrderRepository:
     def list_active(self) -> list[Order]:
         stmt = (
             select(Order)
-            .where(Order.status.in_(["placed", "preparing"]))
+            .where(Order.status.in_(OPEN_STATUSES))
             .order_by(Order.id.asc())
             .execution_options(populate_existing=True)
         )
@@ -50,7 +51,7 @@ class OrderRepository:
     def list_recent_finished(self, limit: int = 50) -> list[Order]:
         stmt = (
             select(Order)
-            .where(Order.status.in_(["served", "cancelled"]))
+            .where(Order.status.in_(FINISHED_STATUSES))
             .order_by(Order.id.desc())
             .limit(limit)
             .execution_options(populate_existing=True)
@@ -77,7 +78,7 @@ class OrderRepository:
         stmt = select(func.coalesce(func.sum(Order.total_cents), 0)).where(
             Order.table_id == table_id,
             Order.generation == generation,
-            Order.status != "cancelled",
+            Order.status != CANCELLED,
         )
         return int(self.session.scalar(stmt) or 0)
 
@@ -85,7 +86,7 @@ class OrderRepository:
         stmt = select(Order).where(
             Order.table_id == table_id,
             Order.generation == generation,
-            Order.status.in_(["placed", "preparing"]),
+            Order.status.in_(OPEN_STATUSES),
         ).order_by(Order.id.asc())
         return list(self.session.scalars(stmt).all())
 

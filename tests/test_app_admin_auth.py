@@ -4,11 +4,13 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
 import tests.helpers as helpers
 from app.backend import models
+from app.backend.config.admin import AdminConfig
 from app.backend.security import CookieService, RequestLimiter
 from app.main import create_app
 
@@ -264,39 +266,32 @@ class AdminAuthAppTests(unittest.TestCase):
                     os.environ["SECRET_KEY"] = saved
 
     def test_password_reset_updates_existing_custom_username_admin(self):
-        saved = {k: os.environ.pop(k) for k in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_RESET_PASSWORD")
-                 if k in os.environ}
-        try:
-            with tempfile.TemporaryDirectory() as other:
-                db_file = str(Path(other) / "restaurant.db")
-                uploads = Path(other) / "uploads"
-                app1 = create_app(db_path=db_file, upload_dir=uploads, admin_password="oldpass123",
-                                  admin_username="owner", admin_path="/admin", secret_key=helpers.SECRET,
-                                  public_base_url="http://testserver")
-                app1.state.database.dispose()
-                os.environ["ADMIN_PASSWORD"] = "newpass123"
-                os.environ["ADMIN_RESET_PASSWORD"] = "1"
+        with tempfile.TemporaryDirectory() as other:
+            db_file = str(Path(other) / "restaurant.db")
+            uploads = Path(other) / "uploads"
+            app1 = create_app(db_path=db_file, upload_dir=uploads, admin_password="oldpass123",
+                              admin_username="owner", admin_path="/admin", secret_key=helpers.SECRET,
+                              public_base_url="http://testserver")
+            app1.state.database.dispose()
+            reset_admin = AdminConfig("owner", "newpass123", "/admin", True)
+            with mock.patch("app.main.AdminConfig.from_env", return_value=reset_admin):
                 app2 = create_app(db_path=db_file, upload_dir=uploads, admin_path="/admin",
                                   secret_key=helpers.SECRET, public_base_url="http://testserver")
+            try:
+                with app2.state.database.new_session() as s:
+                    self.assertEqual([u.username for u in s.query(models.AdminUser).all()], ["owner"])
+                c = TestClient(app2)
                 try:
-                    with app2.state.database.new_session() as s:
-                        self.assertEqual([u.username for u in s.query(models.AdminUser).all()], ["owner"])
-                    c = TestClient(app2)
-                    try:
-                        self.assertEqual(self.login(c, username="owner", password="oldpass123").status_code, 401)
-                        self.assertEqual(self.login(c, username="admin", password="newpass123").status_code, 401)
-                        self.assertEqual(self.login(c, username="owner", password="newpass123").status_code, 303)
-                    finally:
-                        c.close()
+                    self.assertEqual(self.login(c, username="owner", password="oldpass123").status_code, 401)
+                    self.assertEqual(self.login(c, username="admin", password="newpass123").status_code, 401)
+                    self.assertEqual(self.login(c, username="owner", password="newpass123").status_code, 303)
                 finally:
-                    app2.state.database.dispose()
-        finally:
-            for k in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_RESET_PASSWORD"):
-                os.environ.pop(k, None)
-            os.environ.update(saved)
+                    c.close()
+            finally:
+                app2.state.database.dispose()
 
     def test_concurrent_secret_key_initialization_is_atomic(self):
-        from app.main import _load_or_create_secret
+        from app.backend.config.secret import load_or_create_secret
         with tempfile.TemporaryDirectory() as other:
             key_path = Path(other) / "secret.key"
             results = []
@@ -307,7 +302,7 @@ class AdminAuthAppTests(unittest.TestCase):
             def worker():
                 barrier.wait(timeout=5)
                 try:
-                    key = _load_or_create_secret(str(Path(other) / "restaurant.db"))
+                    key = load_or_create_secret(str(Path(other) / "restaurant.db"))
                     with lock:
                         results.append(key)
                 except Exception as exc:

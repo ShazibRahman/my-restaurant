@@ -12,7 +12,7 @@ import tests.helpers as helpers
 from app.backend.media import ImageService, ImageStore, S3ImageService, is_valid_image_name, thumb_name
 from app.backend.schemas import CategoryIn
 from app.backend.services import MenuService
-from app.main import _build_s3_image_service
+from app.backend.config.s3 import build_s3_image_service
 
 
 def make_png(width=320, height=180, color=(200, 80, 40, 255)):
@@ -141,20 +141,20 @@ class S3ConfigTests(unittest.TestCase):
 
     def test_env_wiring_and_incomplete_config(self):
         with mock.patch.dict(os.environ, {}, clear=True):
-            self.assertIsNone(_build_s3_image_service())
+            self.assertIsNone(build_s3_image_service())
 
         with mock.patch.dict(os.environ, self.BASE_ENV, clear=True):
-            svc = _build_s3_image_service()
+            svc = build_s3_image_service()
             self.assertIsInstance(svc, S3ImageService)
             self.assertEqual(svc.public_base_url, "https://s3.example.test/menu-bucket")
             self.assertEqual(svc.bucket, "menu-bucket")
 
         with mock.patch.dict(os.environ, {**self.BASE_ENV, "S3_PUBLIC_BASE_URL": "https://cdn.example.test/menu"}, clear=True):
-            svc = _build_s3_image_service()
+            svc = build_s3_image_service()
             self.assertEqual(svc.public_base_url, "https://cdn.example.test/menu")
 
         with mock.patch.dict(os.environ, {**self.BASE_ENV, "S3_PREFIX": "/local/"}, clear=True):
-            svc = _build_s3_image_service()
+            svc = build_s3_image_service()
             self.assertEqual(svc.prefix, "local")
             self.assertEqual(svc.url("a" * 32 + ".jpg"),
                              f"https://s3.example.test/menu-bucket/local/{'a' * 32}.jpg")
@@ -163,7 +163,7 @@ class S3ConfigTests(unittest.TestCase):
             env = {k: v for k, v in self.BASE_ENV.items() if k != missing}
             with mock.patch.dict(os.environ, env, clear=True), self.subTest(missing=missing):
                 with self.assertRaises(RuntimeError):
-                    _build_s3_image_service()
+                    build_s3_image_service()
 
 
 class FakeS3ImageService:
@@ -318,10 +318,12 @@ class S3UploadRouteTests(unittest.TestCase):
     def test_upload_failure_and_db_failure_cleanup(self):
         admin = self.admin()
         self.fake.fail_upload = RuntimeError("storage down")
-        r = admin.post("/admin/items", data={
-            "category_id": str(self.ids["main_id"]), "name": "Failed Upload", "price": "1.00",
-        }, files={"image": ("x.png", make_png(), "image/png")}, follow_redirects=False)
+        with self.assertLogs("restaurant.menu", level="INFO") as logs:
+            r = admin.post("/admin/items", data={
+                "category_id": str(self.ids["main_id"]), "name": "Failed Upload", "price": "1.00",
+            }, files={"image": ("x.png", make_png(), "image/png")}, follow_redirects=False)
         self.assertEqual(r.status_code, 502)
+        self.assertIn("menu_item_create_failed", "\n".join(logs.output))
         self.assertEqual(self.fake.puts, [])
         with self.app.state.database.new_session() as s:
             names = {i.name for c in MenuService(s).get_menu(include_hidden=True) for i in c.items}
