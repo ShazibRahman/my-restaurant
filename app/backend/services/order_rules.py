@@ -1,18 +1,16 @@
 """Pure order validation, totals, and status rules (no I/O)."""
 
 from ..exceptions import DomainValidationError
+from ..models.order_status import (
+    ADMIN_EDIT_STATUSES,
+    ALLOWED_TRANSITIONS,
+    PLACED,
+    PREPARING,
+    STATUS_BUTTON_ORDER,
+)
 from ..schemas._validators import is_valid_id
 
-ALLOWED_TRANSITIONS = {
-    "placed": frozenset({"preparing", "served", "cancelled"}),
-    "preparing": frozenset({"served", "cancelled"}),
-    "served": frozenset(),
-    "cancelled": frozenset(),
-}
-
 CUSTOMER_EDIT_WINDOW_SECONDS = 60
-ADMIN_EDIT_STATUSES = frozenset({"placed", "preparing"})
-_STATUS_BUTTON_ORDER = ("preparing", "served", "cancelled")
 
 
 def line_total_cents(line) -> int:
@@ -28,15 +26,15 @@ def admin_can_edit(status: str) -> bool:
 
 
 def admin_next_statuses(status: str) -> tuple[str, ...]:
-    return tuple(s for s in _STATUS_BUTTON_ORDER if s in ALLOWED_TRANSITIONS.get(status, ()))
+    return tuple(s for s in STATUS_BUTTON_ORDER if s in ALLOWED_TRANSITIONS.get(status, ()))
 
 
 def customer_edit_block(status: str, created_at: int, now: int) -> str | None:
-    if status == "placed" and (now - created_at) <= CUSTOMER_EDIT_WINDOW_SECONDS:
+    if status == PLACED and (now - created_at) <= CUSTOMER_EDIT_WINDOW_SECONDS:
         return None
-    if status == "preparing":
+    if status == PREPARING:
         return "preparing"
-    if status != "placed":
+    if status != PLACED:
         return "closed"
     return "window"
 

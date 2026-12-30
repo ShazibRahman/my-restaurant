@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Query, Request
 
-from ..dependencies import AdminCtx, AnalyticsSvc, render_admin
+from ..dependencies import AdminCtx, AnalyticsSvc
+from ..rendering import render_admin
 
 router = APIRouter()
 

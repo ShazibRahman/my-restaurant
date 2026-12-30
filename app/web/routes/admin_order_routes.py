@@ -2,9 +2,7 @@ import logging
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import Response
-from pydantic import ValidationError as PydanticValidationError
 
-from ...backend.exceptions import ConflictError, DomainValidationError
 from ...backend.schemas import AdminLiveOut, ItemsUpdateIn, StatusIn
 from ..dependencies import (
     admin_url,
@@ -13,13 +11,12 @@ from ..dependencies import (
     MenuSvc,
     NotificationSvc,
     OrderSvc,
-    first_validation_message,
     form_dict,
-    order_receipt_pdf_response,
     parse_version,
-    redirect_to,
-    render_admin,
 )
+from ..form_action import execute_action
+from ..pdf import order_receipt_pdf_response
+from ..rendering import render_admin
 
 router = APIRouter()
 logger = logging.getLogger("restaurant.orders")
@@ -50,24 +47,18 @@ def admin_notifications_read(ctx: AdminCtx, notifications: NotificationSvc):
 @router.post("/orders/{order_id}/status")
 def admin_order_status(request: Request, ctx: AdminCtx, order_id: int, orders: OrderSvc,
                        new_status: str = Form(...), version: str | None = Form(None)):
-    client_ip = request.client.host if request.client else "unknown"
-    try:
-        parsed = StatusIn(status=new_status)
-    except PydanticValidationError as exc:
-        logger.warning("%s - order_status_rejected order_id=%s admin=%r error=%s",
-                       client_ip, order_id, ctx.admin.username, first_validation_message(exc))
-        return redirect_to(admin_url(request, "/orders"), err=first_validation_message(exc))
-    try:
-        orders.set_status(order_id, parsed.status, expected_version=parse_version(version))
-    except (ConflictError, DomainValidationError) as exc:
-        logger.warning("%s - order_status_rejected order_id=%s admin=%r error=%s",
-                       client_ip, order_id, ctx.admin.username, exc)
-        return redirect_to(admin_url(request, "/orders"), err=str(exc))
-    logger.info(
-        "%s - order_status_changed order_id=%s status=%s admin=%r",
-        client_ip, order_id, parsed.status, ctx.admin.username,
+    path = admin_url(request, "/orders")
+
+    def parse():
+        return StatusIn(status=new_status)
+
+    def action(data):
+        orders.set_status(order_id, data.status, expected_version=parse_version(version))
+
+    return execute_action(
+        request, event="order_status_changed", parse=parse, action=action,
+        ok_path=path, ok_message="Order updated.", actor=ctx.admin.username, log=logger,
     )
-    return redirect_to(admin_url(request, "/orders"), ok="Order updated.")
 
 
 @router.get("/orders/{order_id}/receipt")
@@ -79,34 +70,36 @@ def admin_order_receipt(request: Request, ctx: AdminCtx, order_id: int, orders: 
 def admin_order_item_add(request: Request, ctx: AdminCtx, order_id: int, orders: OrderSvc,
                          item_id: int = Form(...), qty: int = Form(1),
                          version: str | None = Form(None), reason: str = Form("")):
-    client_ip = request.client.host if request.client else "unknown"
-    try:
-        orders.admin_update_items(order_id, {item_id: qty}, expected_version=parse_version(version),
-                                  reason=reason)
-    except (ConflictError, DomainValidationError) as exc:
-        logger.warning("%s - order_item_add_rejected order_id=%s item_id=%s admin=%r error=%s",
-                       client_ip, order_id, item_id, ctx.admin.username, exc)
-        return redirect_to(admin_url(request, f"/orders/{order_id}/edit"), err=str(exc))
-    logger.info("%s - order_item_added order_id=%s item_id=%s qty=%s admin=%r",
-                client_ip, order_id, item_id, qty, ctx.admin.username)
-    return redirect_to(admin_url(request, f"/orders/{order_id}/edit"), ok="Item added.")
+    path = admin_url(request, f"/orders/{order_id}/edit")
+
+    def action(_data):
+        orders.admin_update_items(
+            order_id, {item_id: qty}, expected_version=parse_version(version), reason=reason,
+        )
+
+    return execute_action(
+        request, event="order_item_added", action=action,
+        ok_path=path, ok_message="Item added.", error_path=path, actor=ctx.admin.username,
+        log=logger,
+    )
 
 
 @router.post("/orders/{order_id}/items/{item_id}/delete")
 def admin_order_item_delete(request: Request, ctx: AdminCtx, order_id: int, item_id: int,
                             orders: OrderSvc, version: str | None = Form(None),
                             reason: str = Form("")):
-    client_ip = request.client.host if request.client else "unknown"
-    try:
-        orders.admin_delete_order_item(order_id, item_id, expected_version=parse_version(version),
-                                       reason=reason)
-    except (ConflictError, DomainValidationError) as exc:
-        logger.warning("%s - order_item_delete_rejected order_id=%s item_id=%s admin=%r error=%s",
-                       client_ip, order_id, item_id, ctx.admin.username, exc)
-        return redirect_to(admin_url(request, f"/orders/{order_id}/edit"), err=str(exc))
-    logger.info("%s - order_item_deleted order_id=%s item_id=%s admin=%r",
-                client_ip, order_id, item_id, ctx.admin.username)
-    return redirect_to(admin_url(request, f"/orders/{order_id}/edit"), ok="Item deleted.")
+    path = admin_url(request, f"/orders/{order_id}/edit")
+
+    def action(_data):
+        orders.admin_delete_order_item(
+            order_id, item_id, expected_version=parse_version(version), reason=reason,
+        )
+
+    return execute_action(
+        request, event="order_item_deleted", action=action,
+        ok_path=path, ok_message="Item deleted.", error_path=path, actor=ctx.admin.username,
+        log=logger,
+    )
 
 
 @router.get("/orders/{order_id}/edit")
@@ -124,20 +117,21 @@ def admin_order_edit(request: Request, ctx: AdminCtx, order_id: int, menus: Menu
 @router.post("/orders/{order_id}/items")
 def admin_order_items(request: Request, ctx: AdminCtx, order_id: int, orders: OrderSvc,
                       form: dict = Depends(form_dict)):
-    client_ip = request.client.host if request.client else "unknown"
-    try:
-        parsed = ItemsUpdateIn(items=form)
-    except PydanticValidationError as exc:
-        logger.warning("%s - order_items_save_rejected order_id=%s admin=%r error=%s",
-                       client_ip, order_id, ctx.admin.username, first_validation_message(exc))
-        return redirect_to(admin_url(request, f"/orders/{order_id}/edit"), err=first_validation_message(exc))
-    try:
-        orders.admin_update_items(order_id, parsed.items, expected_version=parse_version(form.get("version")),
-                                  reason=form.get("reason", ""))
-    except (ConflictError, DomainValidationError) as exc:
-        logger.warning("%s - order_items_save_rejected order_id=%s admin=%r error=%s",
-                       client_ip, order_id, ctx.admin.username, exc)
-        return redirect_to(admin_url(request, f"/orders/{order_id}/edit"), err=str(exc))
-    logger.info("%s - order_items_saved order_id=%s items=%s admin=%r",
-                client_ip, order_id, len(parsed.items), ctx.admin.username)
-    return redirect_to(admin_url(request, "/orders"), ok="Order items saved.")
+    path = admin_url(request, f"/orders/{order_id}/edit")
+    orders_path = admin_url(request, "/orders")
+
+    def parse():
+        return ItemsUpdateIn(items=form)
+
+    def action(data):
+        orders.admin_update_items(
+            order_id, data.items,
+            expected_version=parse_version(form.get("version")),
+            reason=form.get("reason", ""),
+        )
+
+    return execute_action(
+        request, event="order_items_saved", parse=parse, action=action,
+        ok_path=orders_path, ok_message="Order items saved.", error_path=path,
+        actor=ctx.admin.username, log=logger,
+    )

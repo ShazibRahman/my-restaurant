@@ -2,7 +2,7 @@
 
 Single-restaurant ordering app: customers scan the QR on their table, order from their phone (no signup), and staff manage the menu, photos, tables and orders from a private admin panel.
 
-- **Backend:** `app/backend/` — SQLAlchemy ORM models, Pydantic DTOs, repositories, services, security, media (no raw SQL data queries).
+- **Backend:** `app/backend/` — SQLAlchemy ORM models, Pydantic DTOs, repositories, services, scheduler, job locks, config, security, media (no raw SQL data queries).
 - **UI / web:** `app/web/` — FastAPI routers, Jinja2 templates, CSS.
 - **Entry point:** `uvicorn main:app`.
 
@@ -28,6 +28,8 @@ Required environment variables (see `.env.example` for all of them):
 | `PUBLIC_BASE_URL` | Base URL for QR links, e.g. `https://restaurant.example.com` or `http://localhost:8765` |
 
 Optional variables: `FORWARDED_ALLOW_IPS` (reverse proxy IP allowed to send `X-Forwarded-For`; set this to your proxy's IP), `ADMIN_PATH` (fixed admin URL path; empty = random), `ADMIN_RESET_PASSWORD` (set to `1` once to reset the admin password, then unset), `SECRET_KEY` (cookie signing key ≥ 32 chars; empty = auto-generated in `data/secret.key`), `EMAIL_BACKEND` (`disabled` default or `smtp`), `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`, `SMTP_STARTTLS`, `SMTP_USE_SSL`, `EMAIL_CATEGORY_HEADER`, `EMAIL_CATEGORY`, `S3_BASE_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`, `S3_PUBLIC_BASE_URL`, `S3_PREFIX`, `LOG_LEVEL`, `LOG_RETENTION_DAYS`, `IMAGE_CLEANUP_ENABLED`, `IMAGE_CLEANUP_CRON`, `IMAGE_CLEANUP_GRACE_SECONDS`.
+
+Environment parsing lives in one owning seam per feature under `app/backend/config/` (paths, secret, public URL, admin, bot blocker, S3, image cleanup, memcached) plus the scheduler, lock, email, and logging config modules. Startup resolves values once; `app/main.py` and services do not read environment variables directly.
 
 ## Production service (this server)
 
@@ -142,7 +144,7 @@ Logging environment values (loaded from `.env`): `LOG_DIR` (required), `LOG_LEVE
 
 ### Scheduled image cleanup
 
-An in-process scheduler runs a cron-style job to reconcile storage against the database and delete image files (card + `-thumb`) not referenced by any menu item. Default schedule is daily at 03:00:
+An in-process scheduler (`@scheduled` jobs in `app/backend/scheduler.py`) runs a cron-style job to reconcile storage against the database and delete image files (card + `-thumb`) not referenced by any menu item. The scheduler acquires the configured job lock around each run. `IMAGE_CLEANUP_CRON` is required when cleanup is enabled; startup fails if it is missing or blank. Example daily at 03:00:
 
 ```env
 IMAGE_CLEANUP_ENABLED=true
@@ -150,7 +152,11 @@ IMAGE_CLEANUP_CRON="0 3 * * *"
 IMAGE_CLEANUP_GRACE_SECONDS=3600
 ```
 
-`IMAGE_CLEANUP_CRON` uses strict 5-field cron syntax (minute hour day month weekday). Works with both S3 and local `data/uploads/`; only managed image filenames are touched. Files uploaded within `IMAGE_CLEANUP_GRACE_SECONDS` are skipped to avoid racing with an upload whose DB save is still in progress. An invalid cron expression logs an error and disables cleanup instead of stopping the app.
+`IMAGE_CLEANUP_CRON` uses strict 5-field cron syntax (minute hour day month weekday). Works with both S3 and local `data/uploads/`; only managed image filenames are touched. `IMAGE_CLEANUP_GRACE_SECONDS` is resolved once at startup and stored on `app.state`; files uploaded within that grace period are skipped to avoid racing with an upload whose DB save is still in progress. An invalid cron expression logs an error and disables cleanup instead of stopping the app.
+
+### Job locks
+
+Scheduled jobs run through the scheduler, which acquires and releases a job lock keyed by job name. `JOB_LOCK_BACKEND=file` (default) uses a local `fcntl` lock in `JOB_LOCK_DIR` (or next to the database). `JOB_LOCK_BACKEND=memcached` shares the lock across servers using `pymemcache`; then `MEMCACHED_HOST`, `MEMCACHED_PORT`, `JOB_LOCK_TTL_SECONDS`, and `MEMCACHED_PREFIX` are required and startup fails if any is missing or blank. The memcached client is a lazy process-wide singleton. Lock failures are logged and the job is skipped.
 
 ## Data & backups
 

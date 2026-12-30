@@ -1,11 +1,8 @@
-import fcntl
 import io
 import os
 import tempfile
 import time
-import types
 import unittest
-from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -13,13 +10,8 @@ from PIL import Image
 
 import tests.helpers as helpers
 from app.backend.media import ImageStore, S3ImageService, thumb_name
+from app.backend.jobs import JOBS
 from app.backend.services import cleanup_orphan_images
-from app.backend.services.image_cleanup import (
-    parse_cleanup_cron,
-    seconds_until_next_run,
-    start_image_cleanup_scheduler,
-    stop_image_cleanup_scheduler,
-)
 
 
 def make_png():
@@ -56,20 +48,6 @@ class FakeS3ListClient:
 
 
 class ImageCleanupTests(unittest.TestCase):
-    def test_cron_parsing_and_next_run_time(self):
-        self.assertEqual(parse_cleanup_cron("0 3 * * *"), "0 3 * * *")
-        self.assertEqual(parse_cleanup_cron(None), "0 3 * * *")
-        self.assertEqual(parse_cleanup_cron(""), "0 3 * * *")
-        self.assertEqual(parse_cleanup_cron("   "), "0 3 * * *")
-        for bad in ("not-a-cron", "* * *", "61 3 * * *",
-                    "0 3 * * * *", "0 0 3 * * *", "@daily"):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                parse_cleanup_cron(bad)
-        now = datetime(2026, 12, 29, 2, 0, 0)
-        self.assertEqual(seconds_until_next_run("0 3 * * *", now), 3600)
-        now = datetime(2026, 12, 29, 4, 0, 0)
-        self.assertEqual(seconds_until_next_run("0 3 * * *", now), 23 * 3600)
-
     def test_local_store_cleanup_keeps_referenced_and_unrelated_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             store_dir = Path(tmp)
@@ -194,56 +172,88 @@ class ImageCleanupTests(unittest.TestCase):
             finally:
                 app.state.database.dispose()
 
-    def test_cleanup_skips_when_lock_is_held_by_another_process(self):
+    def test_cleanup_orphan_images_uses_startup_resolved_grace(self):
         with tempfile.TemporaryDirectory() as tmp:
-            app, _root = helpers.make_app(tmp)
+            app, _ = helpers.make_app(tmp)
             try:
-                orphan = app.state.upload_dir / ("c" * 32 + ".jpg")
-                orphan.write_bytes(b"image")
-                lock_path = Path(app.state.database.db_path).with_name("image_cleanup.lock")
-                with open(lock_path, "w") as lock_file:
-                    fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                app.state.image_cleanup_grace_seconds = 0
+                uploads = app.state.upload_dir
+                fresh_orphan = uploads / ("f" * 32 + ".jpg")
+                fresh_orphan.write_bytes(b"image")
+                with mock.patch.dict(os.environ, {"IMAGE_CLEANUP_GRACE_SECONDS": "999999"}):
                     result = cleanup_orphan_images(app)
-                self.assertTrue(result.get("skipped"))
-                self.assertEqual(result["removed"], 0)
-                self.assertTrue(orphan.exists())
+                self.assertIn(fresh_orphan.name, result["removed_names"])
+                self.assertFalse(fresh_orphan.exists())
             finally:
                 app.state.database.dispose()
 
-    def test_scheduler_disabled_returns_none(self):
-        with mock.patch.dict("os.environ", {"IMAGE_CLEANUP_ENABLED": "false"}, clear=False):
-            self.assertIsNone(start_image_cleanup_scheduler(object()))
+    def test_image_cleanup_is_registered_scheduled_job(self):
+        self.assertIn(cleanup_orphan_images, JOBS)
+        spec = cleanup_orphan_images._scheduled_job
+        self.assertEqual(spec["name"], "image_cleanup")
+        self.assertIsNone(spec["cron"])
+        self.assertEqual(spec["cron_env"], "IMAGE_CLEANUP_CRON")
+        self.assertEqual(spec["enabled_env"], "IMAGE_CLEANUP_ENABLED")
+
+    def test_scheduler_disabled_skips_image_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _ = helpers.make_app(tmp)
+            try:
+                with mock.patch.dict("os.environ", {"IMAGE_CLEANUP_ENABLED": "false"}, clear=False):
+                    app.state.scheduler.start()
+                    self.assertEqual(app.state.scheduler.threads, [])
+                    app.state.scheduler.stop()
+            finally:
+                app.state.database.dispose()
 
     def test_scheduler_invalid_cron_disables_cleanup(self):
-        app = types.SimpleNamespace(state=types.SimpleNamespace())
-        with mock.patch.dict("os.environ", {
-            "IMAGE_CLEANUP_ENABLED": "true", "IMAGE_CLEANUP_CRON": "bad cron",
-        }, clear=False):
-            self.assertIsNone(start_image_cleanup_scheduler(app))
-
-    def test_scheduler_blank_cron_uses_default(self):
-        app = types.SimpleNamespace(state=types.SimpleNamespace())
-        with mock.patch.dict("os.environ", {
-            "IMAGE_CLEANUP_ENABLED": "true", "IMAGE_CLEANUP_CRON": "   ",
-        }, clear=False):
-            thread = start_image_cleanup_scheduler(app)
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _ = helpers.make_app(tmp)
             try:
-                self.assertIsNotNone(thread)
+                with mock.patch.dict("os.environ", {
+                    "IMAGE_CLEANUP_ENABLED": "true", "IMAGE_CLEANUP_CRON": "bad cron",
+                }, clear=False):
+                    with self.assertLogs("restaurant.scheduler", level="ERROR"):
+                        app.state.scheduler.start()
+                        self.assertEqual(app.state.scheduler.threads, [])
+                        app.state.scheduler.stop()
             finally:
-                stop_image_cleanup_scheduler(app)
+                app.state.database.dispose()
 
-    def test_scheduler_start_is_idempotent_and_stoppable(self):
-        app = types.SimpleNamespace(state=types.SimpleNamespace())
-        with mock.patch.dict("os.environ", {
-            "IMAGE_CLEANUP_ENABLED": "true", "IMAGE_CLEANUP_CRON": "0 3 * * *",
-        }, clear=False):
-            thread = start_image_cleanup_scheduler(app)
+    def test_scheduler_missing_cron_errors_at_startup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _ = helpers.make_app(tmp)
             try:
-                self.assertIsNotNone(thread)
-                self.assertTrue(thread.is_alive())
-                self.assertIs(start_image_cleanup_scheduler(app), thread)
+                with mock.patch.dict("os.environ", {"IMAGE_CLEANUP_ENABLED": "true"}, clear=False):
+                    for value in (None, "   "):
+                        with self.subTest(value=value):
+                            if value is None:
+                                os.environ.pop("IMAGE_CLEANUP_CRON", None)
+                            else:
+                                os.environ["IMAGE_CLEANUP_CRON"] = value
+                            with self.assertRaises(ValueError):
+                                app.state.scheduler.start()
+                            self.assertEqual(app.state.scheduler.threads, [])
+                            app.state.scheduler.stop()
             finally:
-                stop_image_cleanup_scheduler(app)
-            thread.join(timeout=2)
-            self.assertFalse(thread.is_alive())
-            self.assertIsNone(app.state.image_cleanup_thread)
+                app.state.database.dispose()
+
+    def test_scheduler_valid_cron_starts_and_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _ = helpers.make_app(tmp)
+            try:
+                with mock.patch.dict("os.environ", {
+                    "IMAGE_CLEANUP_ENABLED": "true", "IMAGE_CLEANUP_CRON": "0 3 * * *",
+                }, clear=False):
+                    scheduler = app.state.scheduler
+                    self.assertIs(scheduler.start(), scheduler)
+                    threads = scheduler.threads
+                    self.assertEqual(len(threads), 1)
+                    self.assertTrue(threads[0].is_alive())
+                    self.assertIs(scheduler.start(), scheduler)
+                    self.assertEqual(scheduler.threads, threads)
+                    scheduler.stop()
+                    self.assertFalse(threads[0].is_alive())
+                    self.assertEqual(scheduler.threads, [])
+            finally:
+                app.state.database.dispose()

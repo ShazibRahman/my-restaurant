@@ -5,9 +5,8 @@ import secrets
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from pydantic import ValidationError as PydanticValidationError
 
-from ...backend.exceptions import ConflictError, DomainValidationError
+from ...backend.models.order_status import CANCELLED
 from ...backend.schemas import CartOrderIn, ItemsUpdateIn
 from ..dependencies import (
     MenuSvc,
@@ -15,16 +14,15 @@ from ..dependencies import (
     SettingsSvc,
     TableSvc,
     customer_session,
-    first_validation_message,
     form_dict,
-    order_receipt_pdf_response,
     parse_version,
     redirect_to,
-    render,
     require_customer,
-    table_receipt_pdf_response,
 )
 from ..customer_session import CustomerSession
+from ..form_action import execute_action
+from ..pdf import order_receipt_pdf_response, table_receipt_pdf_response
+from ..rendering import render
 
 router = APIRouter()
 logger = logging.getLogger("restaurant.orders")
@@ -35,7 +33,7 @@ def landing(request: Request, tables: TableSvc, orders: OrderSvc):
     sess = customer_session(request)
     if sess is not None and tables.get_current(sess.table_id, sess.generation) is not None:
         return RedirectResponse("/menu", status_code=303)
-    return render(request, orders.session, "landing.html")
+    return render(request, "landing.html")
 
 
 @router.get("/t/{token}")
@@ -45,7 +43,7 @@ def scan_table(request: Request, token: str, tables: TableSvc, orders: OrderSvc)
         logger.warning("qr_scan_invalid client=%s",
                        request.client.host if request.client else "unknown")
         return render(
-            request, orders.session, "error.html",
+            request, "error.html",
             {"message": "That QR code is not valid. Please ask staff for help."}, status_code=404,
         )
     logger.info("table_scanned table_id=%s generation=%s client=%s",
@@ -59,55 +57,51 @@ def scan_table(request: Request, token: str, tables: TableSvc, orders: OrderSvc)
 
 
 @router.get("/menu")
-def menu(request: Request, tables: TableSvc, menus: MenuSvc, orders: OrderSvc):
+def menu(request: Request, tables: TableSvc, menus: MenuSvc, orders: OrderSvc,
+         settings: SettingsSvc):
     sess, table = require_customer(request, tables)
     page = orders.get_customer_orders(table.id, table.generation, sess.sid)
-    return render(request, orders.session, "menu.html", {
+    return render(request, "menu.html", {
         "menu": menus.get_menu(include_hidden=False),
         "table": table,
         "is_orderer": table.orderer_session_id in (None, sess.sid),
         "table_has_orders": bool(page.orders),
-    })
+    }, settings=settings.get_settings())
 
 
 @router.post("/orders")
 def place_order(request: Request, tables: TableSvc, orders: OrderSvc, cart: str = Form(...),
                 request_id: str = Form("")):
     sess, table = require_customer(request, tables)
-    try:
-        parsed = CartOrderIn(items=cart, request_id=request_id)
-    except PydanticValidationError as exc:
-        logger.warning("order_place_rejected table_id=%s generation=%s error=%s",
-                       table.id, table.generation, first_validation_message(exc))
-        return redirect_to("/menu", err=first_validation_message(exc))
-    try:
-        orders.place_order(table.id, table.generation, sess.sid, parsed.items,
-                           request_id=parsed.request_id)
-    except (ConflictError, DomainValidationError) as exc:
-        logger.warning("order_place_rejected table_id=%s generation=%s error=%s",
-                       table.id, table.generation, exc)
-        return redirect_to("/menu", err=str(exc))
-    logger.info(
-        "order_placed table_id=%s generation=%s client=%s",
-        table.id, table.generation, request.client.host if request.client else "unknown",
+
+    def parse():
+        return CartOrderIn(items=cart, request_id=request_id)
+
+    def action(data):
+        orders.place_order(
+            table.id, table.generation, sess.sid, data.items, request_id=data.request_id,
+        )
+
+    return execute_action(
+        request, event="order_placed", parse=parse, action=action,
+        ok_path="/orders?placed=1", error_path="/menu", log=logger,
     )
-    return redirect_to("/orders", placed="1")
 
 
 @router.get("/orders")
-def my_orders(request: Request, tables: TableSvc, orders: OrderSvc):
+def my_orders(request: Request, tables: TableSvc, orders: OrderSvc, settings: SettingsSvc):
     sess, table = require_customer(request, tables)
     page = orders.get_customer_orders(table.id, table.generation, sess.sid)
     if not page.orders:
         return redirect_to("/menu", info="No orders yet for this table. Add items and place an order first.")
-    return render(request, orders.session, "orders.html", {
+    return render(request, "orders.html", {
         "orders": page.orders,
         "bill_total_cents": page.bill_total_cents,
-        "has_billable_orders": any(order.status != "cancelled" for order in page.orders),
+        "has_billable_orders": any(order.status != CANCELLED for order in page.orders),
         "table": table,
         "placed": request.query_params.get("placed") == "1",
         "viewer_is_orderer": table.orderer_session_id in (None, sess.sid),
-    })
+    }, settings=settings.get_settings())
 
 
 @router.get("/orders/receipt")
@@ -129,35 +123,34 @@ def download_receipt(request: Request, order_id: int, tables: TableSvc, orders: 
 def update_order_items(request: Request, order_id: int, tables: TableSvc, orders: OrderSvc,
                        form: dict = Depends(form_dict)):
     sess, table = require_customer(request, tables)
-    try:
-        parsed = ItemsUpdateIn(items=form)
-    except PydanticValidationError as exc:
-        logger.warning("customer_order_items_rejected order_id=%s table_id=%s error=%s",
-                       order_id, table.id, first_validation_message(exc))
-        return redirect_to("/orders", err=first_validation_message(exc))
-    try:
-        orders.customer_update_items(order_id, table.id, table.generation, sess.sid, parsed.items,
-                                     expected_version=parse_version(form.get("version")))
-    except (ConflictError, DomainValidationError) as exc:
-        logger.warning("customer_order_items_rejected order_id=%s table_id=%s error=%s",
-                       order_id, table.id, exc)
-        return redirect_to("/orders", err=str(exc))
-    logger.info("customer_order_items_updated order_id=%s table_id=%s",
-                order_id, table.id)
-    return redirect_to("/orders", ok="Order updated.")
+
+    def parse():
+        return ItemsUpdateIn(items=form)
+
+    def action(data):
+        orders.customer_update_items(
+            order_id, table.id, table.generation, sess.sid, data.items,
+            expected_version=parse_version(form.get("version")),
+        )
+
+    return execute_action(
+        request, event="customer_order_items_updated", parse=parse, action=action,
+        ok_path="/orders", ok_message="Order updated.", error_path="/orders", log=logger,
+    )
 
 
 @router.post("/orders/{order_id}/items/{item_id}/delete")
 def delete_order_item(request: Request, order_id: int, item_id: int, tables: TableSvc, orders: OrderSvc,
                       version: str | None = Form(None)):
     sess, table = require_customer(request, tables)
-    try:
-        orders.customer_delete_order_item(order_id, table.id, table.generation, sess.sid, item_id,
-                                          expected_version=parse_version(version))
-    except (ConflictError, DomainValidationError) as exc:
-        logger.warning("customer_order_item_delete_rejected order_id=%s item_id=%s table_id=%s error=%s",
-                       order_id, item_id, table.id, exc)
-        return redirect_to("/orders", err=str(exc))
-    logger.info("customer_order_item_deleted order_id=%s item_id=%s table_id=%s",
-                order_id, item_id, table.id)
-    return redirect_to("/orders", ok="Item removed.")
+
+    def action(_data):
+        orders.customer_delete_order_item(
+            order_id, table.id, table.generation, sess.sid, item_id,
+            expected_version=parse_version(version),
+        )
+
+    return execute_action(
+        request, event="customer_order_item_deleted", action=action,
+        ok_path="/orders", ok_message="Item removed.", error_path="/orders", log=logger,
+    )

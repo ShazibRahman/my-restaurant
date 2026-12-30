@@ -12,7 +12,7 @@ from .admin_board_view import AdminBoardView
 from .admin_live import build_admin_live
 from .notification_service import notification_feed
 from .order_service import admin_order_out
-from .table_service import table_snapshot
+from .table_service import current_table_out
 
 
 class AdminBoardService:
@@ -44,7 +44,7 @@ class AdminBoardService:
             for order in current_orders:
                 grouped.setdefault(order.table_id, []).append(order)
             now = int(self._clock())
-            tables = [table_snapshot(t, grouped.get(t.id, []), now) for t in table_rows]
+            tables = [current_table_out(t, grouped.get(t.id, []), now) for t in table_rows]
             feed = notification_feed(self.orders, self.settings)
             live = build_admin_live(active_orders, tables, feed)
             return AdminBoardView(active_orders, recent_finished, tables, live)

@@ -6,20 +6,16 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request
 
 from ...backend.emailing import InlineImage
-from pydantic import ValidationError as PydanticValidationError
-
-from ...backend.exceptions import DomainValidationError
 from ...backend.schemas import ForgotPasswordIn, PasswordResetIn
 from ...backend.services import PasswordResetService
 from ..dependencies import (
-    STATIC_DIR,
     admin_url,
     DbSession,
     PasswordResetSvc,
-    first_validation_message,
     redirect_to,
-    render,
 )
+from ..form_action import run_action
+from ..rendering import STATIC_DIR, render
 
 router = APIRouter()
 logger = logging.getLogger("restaurant.auth")
@@ -74,7 +70,7 @@ def _deliver_reset_email(app, to: str, reset_url: str, raw_token: str, cooldown_
 @router.get("/forgot-password")
 def forgot_password_page(request: Request, session: DbSession):
     _ensure_enabled(request)
-    return _no_store(render(request, session, "forgot_password.html"))
+    return _no_store(render(request, "forgot_password.html"))
 
 
 @router.post("/forgot-password")
@@ -82,51 +78,59 @@ def forgot_password(request: Request, session: DbSession, resets: PasswordResetS
                     background_tasks: BackgroundTasks, email: str = Form("")):
     _ensure_enabled(request)
     client_ip = request.client.host if request.client else "unknown"
-    try:
-        data = ForgotPasswordIn(email=email)
-    except PydanticValidationError as exc:
-        logger.warning("%s - password_reset_rejected stage=validation", client_ip)
-        return redirect_to(admin_url(request, "/forgot-password"), err=first_validation_message(exc))
-    logger.info("%s - password_reset_requested email=%r", client_ip, data.email)
-    retry_after = request.app.state.password_reset_limiter.check(
-        f"{client_ip}|{data.email}", is_write=True
-    )
-    if retry_after:
-        logger.warning(
-            "%s - password_reset_rate_limited email=%r retry_after=%s",
-            client_ip, data.email, retry_after,
+
+    def parse():
+        return ForgotPasswordIn(email=email)
+
+    def action(data):
+        retry_after = request.app.state.password_reset_limiter.check(
+            f"{client_ip}|{data.email}", is_write=True
         )
-        response = render(request, session, "forgot_password.html", {
-            "err": f"Too many attempts. Please try again in {retry_after} seconds.",
-        }, status_code=429)
-        response.headers["Retry-After"] = str(retry_after)
-        return _no_store(response)
-    cooldown_key = f"{client_ip}|{data.email}"
-    cooldown = request.app.state.reset_cooldown
-    remaining = cooldown.try_start(cooldown_key)
-    if remaining == 0:
-        result = resets.create_reset(data.email)
-        if result is None:
-            logger.info("%s - password_reset_skipped reason=no_matching_admin email=%r",
-                        client_ip, data.email)
-            remaining = cooldown.remaining(cooldown_key)
-        else:
-            user, raw_token = result
-            base = request.app.state.public_base_url.rstrip("/")
-            reset_url = f"{base}{admin_url(request, '/reset-password')}?{urlencode({'token': raw_token})}"
-            background_tasks.add_task(
-                _deliver_reset_email, request.app, user.username, reset_url, raw_token, cooldown_key
+        if retry_after:
+            logger.warning(
+                "%s - password_reset_rate_limited email=%r retry_after=%s",
+                client_ip, data.email, retry_after,
             )
-            logger.info("%s - password_reset_email_queued to=%r", client_ip, user.username)
-            remaining = cooldown.remaining(cooldown_key)
-    else:
-        logger.info("%s - password_reset_cooldown_active email=%r remaining=%s",
-                    client_ip, data.email, remaining)
-    response = render(request, session, "forgot_password.html", {
-        "ok": "If that email is registered, a password reset link has been sent.",
-        "cooldown_remaining": remaining,
-    })
-    return _no_store(response)
+            response = render(request, "forgot_password.html", {
+                "err": f"Too many attempts. Please try again in {retry_after} seconds.",
+            }, status_code=429)
+            response.headers["Retry-After"] = str(retry_after)
+            return _no_store(response)
+        cooldown_key = f"{client_ip}|{data.email}"
+        cooldown = request.app.state.reset_cooldown
+        remaining = cooldown.try_start(cooldown_key)
+        if remaining == 0:
+            result = resets.create_reset(data.email)
+            if result is None:
+                logger.info("%s - password_reset_skipped reason=no_matching_admin email=%r",
+                            client_ip, data.email)
+                remaining = cooldown.remaining(cooldown_key)
+            else:
+                user, raw_token = result
+                base = request.app.state.public_base_url.rstrip("/")
+                reset_url = f"{base}{admin_url(request, '/reset-password')}?{urlencode({'token': raw_token})}"
+                background_tasks.add_task(
+                    _deliver_reset_email, request.app, user.username, reset_url, raw_token, cooldown_key
+                )
+                logger.info("%s - password_reset_email_queued to=%r", client_ip, user.username)
+                remaining = cooldown.remaining(cooldown_key)
+        else:
+            logger.info("%s - password_reset_cooldown_active email=%r remaining=%s",
+                        client_ip, data.email, remaining)
+        response = render(request, "forgot_password.html", {
+            "ok": "If that email is registered, a password reset link has been sent.",
+            "cooldown_remaining": remaining,
+        })
+        return _no_store(response)
+
+    ok, outcome = run_action(
+        request, event="password_reset_requested", parse=parse, action=action,
+        log=logger, rejected_event="password_reset_rejected", parse_stage="validation",
+    )
+    if not ok:
+        _exc, _stage, message = outcome
+        return redirect_to(admin_url(request, "/forgot-password"), err=message)
+    return outcome
 
 
 @router.get("/reset-password")
@@ -136,12 +140,12 @@ def reset_password_page(request: Request, session: DbSession, resets: PasswordRe
     if not resets.validate_token(token):
         client_ip = request.client.host if request.client else "unknown"
         logger.warning("%s - password_reset_token_rejected stage=view", client_ip)
-        response = render(request, session, "reset_password.html", {
+        response = render(request, "reset_password.html", {
             "valid": False,
             "err": "This reset link is invalid or has expired.",
         }, status_code=400)
         return _no_store(response)
-    return _no_store(render(request, session, "reset_password.html", {"valid": True, "token": token}))
+    return _no_store(render(request, "reset_password.html", {"valid": True, "token": token}))
 
 
 @router.post("/reset-password")
@@ -149,27 +153,26 @@ def reset_password(request: Request, session: DbSession, resets: PasswordResetSv
                    token: str = Form(""), new_password: str = Form(""),
                    confirm_password: str = Form("")):
     _ensure_enabled(request)
-    client_ip = request.client.host if request.client else "unknown"
-    try:
-        data = PasswordResetIn(new_password=new_password, confirm_password=confirm_password)
-    except PydanticValidationError as exc:
-        logger.warning("%s - password_reset_rejected stage=form", client_ip)
-        response = render(request, session, "reset_password.html", {
-            "valid": resets.validate_token(token),
+
+    def parse():
+        return PasswordResetIn(new_password=new_password, confirm_password=confirm_password)
+
+    def action(data):
+        return resets.reset_password(token, data.new_password)
+
+    ok, outcome = run_action(
+        request, event="password_reset_succeeded", parse=parse, action=action,
+        log=logger, rejected_event="password_reset_rejected",
+        action_error_event="password_reset_failed",
+    )
+    if not ok:
+        _exc, stage, message = outcome
+        response = render(request, "reset_password.html", {
+            "valid": resets.validate_token(token) if stage == "form" else False,
             "token": token,
-            "err": first_validation_message(exc),
+            "err": message,
         }, status_code=400)
         return _no_store(response)
-    try:
-        updated = resets.reset_password(token, data.new_password)
-    except DomainValidationError as exc:
-        logger.warning("%s - password_reset_failed error=%s", client_ip, exc)
-        response = render(request, session, "reset_password.html", {
-            "valid": False,
-            "err": str(exc),
-        }, status_code=400)
-        return _no_store(response)
-    logger.info("%s - password_reset_succeeded user=%r", client_ip, updated.username)
     return redirect_to(
         admin_url(request, "/login"),
         ok="Password reset. Sign in with your new password.",

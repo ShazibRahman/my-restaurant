@@ -10,9 +10,9 @@ from ..dependencies import (
     AdminCtx,
     DbSession,
     is_admin,
-    render,
 )
 from ..admin_session import AdminSession
+from ..rendering import render
 
 router = APIRouter()
 logger = logging.getLogger("restaurant.auth")
@@ -22,7 +22,7 @@ logger = logging.getLogger("restaurant.auth")
 def login_page(request: Request, session: DbSession, auth: AdminAuthSvc):
     if is_admin(request, session):
         return RedirectResponse(admin_url(request, "/orders"), status_code=303)
-    return render(request, session, "login.html", {"configured": auth.has_admins()})
+    return render(request, "login.html", {"configured": auth.has_admins()})
 
 
 @router.post("/login")
@@ -37,7 +37,7 @@ def login(request: Request, session: DbSession, auth: AdminAuthSvc,
             "%s - login_blocked user=%r retry_after=%s",
             client_ip, username.strip().lower() or "(blank)", locked_for,
         )
-        return render(request, session, "login.html", {
+        return render(request, "login.html", {
             "configured": configured,
             "username": username,
             "login_error": f"Too many attempts. Please try again in {locked_for} seconds.",
@@ -49,7 +49,7 @@ def login(request: Request, session: DbSession, auth: AdminAuthSvc,
             "%s - login_failed user=%r",
             client_ip, username.strip().lower() or "(blank)",
         )
-        return render(request, session, "login.html", {
+        return render(request, "login.html", {
             "configured": configured,
             "username": username,
             "login_error": "Wrong email or password.",

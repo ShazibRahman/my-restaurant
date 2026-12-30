@@ -1,27 +1,28 @@
 """Composition root: wires backend database/services into the FastAPI web layer."""
 
 import logging
-import os
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from .backend.config import (
-    MAX_REQUEST_BODY_BYTES,
-    build_s3_image_service,
-    load_env_file,
-    load_or_create_secret,
-    required_env,
-    valid_public_base_url,
-)
+from .backend.config.admin import AdminConfig
+from .backend.config.bot_blocker import BotBlockerConfig
+from .backend.config.image_cleanup import image_cleanup_grace_seconds
+from .backend.config.paths import resolve_db_path, resolve_upload_dir
+from .backend.config.public_url import resolve_public_base_url, valid_public_base_url
+from .backend.config.s3 import build_s3_image_service
+from .backend.config.secret import resolve_secret_key
 from .backend.database import Database
 from .backend.emailing import build_email_sender_from_env
+from .backend.jobs import JOBS
+from .backend.locks import build_job_lock_from_env
 from .backend.media import ImageStore
+from .backend.scheduler import Scheduler
 from .backend.security import BotBlocker, InMemoryResetCooldown, LoginThrottle, RequestLimiter
 from .backend.services import AdminAuthService, NotificationService
 from .backend.services.admin_path_policy import AdminPathPolicy, router_prefixes
-from .web.dependencies import STATIC_DIR, templates_for
+from .web.rendering import STATIC_DIR, templates_for
 from .web.edge import install_edge_policy
 from .web.routes import (
     admin_analytics_routes,
@@ -35,10 +36,6 @@ from .web.routes import (
 )
 
 logger = logging.getLogger("restaurant")
-
-# Compatibility imports for callers that import these from app.main.
-_load_or_create_secret = load_or_create_secret
-_build_s3_image_service = build_s3_image_service
 
 _UNSET = object()
 
@@ -56,17 +53,10 @@ def create_app(
     email_sender=_UNSET,
     reset_cooldown=_UNSET,
 ) -> FastAPI:
-    resolved_db = str(db_path if db_path is not None else required_env("DB_PATH"))
-    resolved_uploads = Path(upload_dir if upload_dir is not None else required_env("UPLOAD_DIR"))
+    resolved_db = resolve_db_path(db_path)
+    resolved_uploads = resolve_upload_dir(upload_dir)
     resolved_uploads.mkdir(parents=True, exist_ok=True)
-
-    if secret_key is not None:
-        key = secret_key
-    else:
-        env_secret = os.environ.get("SECRET_KEY", "").strip()
-        key = env_secret.encode("utf-8") if env_secret else load_or_create_secret(resolved_db)
-    if len(key) < 32:
-        raise RuntimeError("SECRET_KEY must be at least 32 bytes.")
+    key = resolve_secret_key(secret_key, resolved_db)
 
     app = FastAPI(title="My Restaurant", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.upload_dir = resolved_uploads
@@ -74,16 +64,14 @@ def create_app(
     app.state.image_store = ImageStore(resolved_uploads, s3_service)
     s3_origins = app.state.image_store.origins()
     app.state.secret_key = key
-    resolved_admin_username = (
-        admin_username if admin_username is not None else os.environ.get("ADMIN_USERNAME")
-    )
-    resolved_admin_password = admin_password if admin_password is not None else os.environ.get("ADMIN_PASSWORD")
+    admin_config = AdminConfig.from_env(username=admin_username, password=admin_password)
     app.state.login_throttle = LoginThrottle()
     app.state.request_limiter = RequestLimiter()
+    bot_config = BotBlockerConfig.from_env()
     app.state.bot_blocker = BotBlocker(
-        threshold=int(os.environ.get("BOT_404_THRESHOLD", "15")),
-        window_seconds=int(os.environ.get("BOT_404_WINDOW", "300")),
-        ban_seconds=int(os.environ.get("BOT_404_BAN", "3600")),
+        threshold=bot_config.threshold,
+        window_seconds=bot_config.window_seconds,
+        ban_seconds=bot_config.ban_seconds,
     )
     app.state.password_reset_limiter = RequestLimiter(limit=5, write_limit=5, window_seconds=900)
     app.state.reset_cooldown = (
@@ -91,9 +79,8 @@ def create_app(
         if reset_cooldown is _UNSET or reset_cooldown is None
         else reset_cooldown
     )
-    app.state.public_base_url = (
-        public_base_url if public_base_url is not None else os.environ.get("PUBLIC_BASE_URL", "")
-    ).rstrip("/")
+    app.state.public_base_url = resolve_public_base_url(public_base_url)
+    app.state.image_cleanup_grace_seconds = image_cleanup_grace_seconds()
     resolved_email_sender = build_email_sender_from_env() if email_sender is _UNSET else email_sender
     if resolved_email_sender is not None and not valid_public_base_url(app.state.public_base_url):
         logger.warning("email_disabled reason=invalid_public_base_url")
@@ -105,6 +92,10 @@ def create_app(
     app.state.database.init_schema()
     app.router.add_event_handler("shutdown", lambda: app.state.database.dispose())
     app.state.session_factory = app.state.database.session_factory
+    app.state.job_lock = build_job_lock_from_env(Path(resolved_db).resolve().parent)
+    scheduler = Scheduler(app, jobs=JOBS, lock=app.state.job_lock)
+    app.state.scheduler = scheduler
+    app.router.add_event_handler("shutdown", scheduler.stop)
     admin_path_policy = AdminPathPolicy(
         app.state.database,
         resolved_uploads,
@@ -112,18 +103,18 @@ def create_app(
     )
     resolved_admin_path = admin_path_policy.resolve(
         explicit=admin_path,
-        env_path=os.environ.get("ADMIN_PATH") or os.environ.get("ADMIN_SECRET_PATH"),
+        env_path=admin_config.env_path,
     )
     app.state.admin_path = resolved_admin_path
     with app.state.database.new_session() as session:
         auth_service = AdminAuthService(session)
-        reset_admin = os.environ.get("ADMIN_RESET_PASSWORD") == "1"
+        reset_admin = admin_config.reset_password
         bootstrapped = auth_service.bootstrap_admin(
-            resolved_admin_username, resolved_admin_password, reset=reset_admin,
+            admin_config.username, admin_config.password, reset=reset_admin,
         )
         if bootstrapped is not None:
             logger.info("admin_bootstrapped user=%r reset=%s", bootstrapped.username, reset_admin)
-        synced_admin = auth_service.sync_admin_email(resolved_admin_username)
+        synced_admin = auth_service.sync_admin_email(admin_config.username)
         if synced_admin is not None:
             logger.info("admin_email_synced user=%r", synced_admin.username)
         NotificationService(session).ensure_initialized()

@@ -401,9 +401,65 @@ classDiagram
 ```
 
 ### Design notes
-- **Layering:** Routes → Services → Repositories → SQLAlchemy `Session` → ORM models. Repositories only query/flush (never commit); Services own `with session.begin()` (`BEGIN IMMEDIATE`) boundaries and return Pydantic Out DTOs — ORM objects never reach templates.
+- **Layering:** Routes → Services → Repositories → SQLAlchemy `Session` → ORM models. Repositories only query/flush (never commit); Services use `with session.begin()` for deferred reads and `with immediate_begin(session)` for writes, and return Pydantic Out DTOs — ORM objects never reach templates. The repository layer is mandatory; services do not query sessions directly.
 - **Snapshot decoupling:** `OrderItem` has no FK to `MenuItem`; `name` and `unit_price_cents` are frozen at order time so menu rename/reprice/delete never rewrites placed orders or receipts.
 - **Auth/session:** `AdminUser.session_version` + `{uid, sv}` cookie keeps exactly one active admin session across workers; `DiningTable.generation` isolates sittings; `orderer_session_id` is the random cookie `sid` of the phone allowed to order.
 - **Money:** all amounts are integer minor units (`*_cents`), displayed as major units with the configurable currency symbol.
 - **Image storage:** `ImageStore` validates/re-encodes uploads via `ImageService` and writes card + thumbnail variants through a `StorageAdapter` (`LocalDiskStorage` or `S3ImageService`); orphan cleanup reconciles referenced `MenuItem.image_file` values against both configured storage and the local upload folder.
 - **Admin path:** `AdminPathPolicy` validates and persists the random or env-configured admin URL prefix; `NotificationService` tracks unread orders from a settings read-through marker.
+- **Configuration & scheduling:** `app/backend/config/` owns shared env helpers and feature-owned startup config seams (`paths`, `secret`, `public_url`, `s3`, `admin`, `bot_blocker`, `image_cleanup`, `memcached`); scheduler, lock, email, and logging modules own their feature env. `create_app` resolves values once and stores them on `app.state`; jobs read state. `Scheduler` (`app/backend/scheduler.py`) runs `@scheduled` jobs from `app/backend/jobs.py::JOBS` and owns job-lock acquire/release. `JobLock` is an ABC with `FileJobLock` and `MemcachedJobLock` adapters selected by `app/backend/locks/factory.py`; the memcached client is a lazy singleton in `app/backend/config/memcached_client.py`.
+- **Order lifecycle:** `app/backend/models/order_status.py` owns status values, open/finished sets, editable statuses, and transitions. `table_snapshot` is pure; `current_table_out` is the lifecycle seam that resolves lazy auto-open before returning a snapshot.
+- **Web seams:** `app/web/rendering.py` owns template rendering and takes explicit settings (error pages need no database); `app/web/pdf.py` owns PDF responses; `app/web/form_action.py` owns the shared mutation pipeline with `run_action` (parse/error/log core) and `execute_action` (redirect wrapper); `app/web/dependencies.py` keeps auth, request wiring, and URL/form helpers.
+
+## 3. Scheduling, locking, and configuration
+
+```mermaid
+classDiagram
+    direction LR
+
+    class Scheduler {
+        - app
+        - job_lock: JobLock
+        - jobs: list
+        + start() Scheduler
+        + stop() None
+    }
+    class JobLock {
+        <<abstract>>
+        + acquire(name) bool
+        + release(name) None
+    }
+    class FileJobLock
+    class MemcachedJobLock
+    class MemcachedClient {
+        + get(host, port, ...) Client
+        + reset() None
+    }
+    class MemcachedConfig {
+        + host: str
+        + port: int
+        + prefix: str
+        + ttl_seconds: float
+        + from_env() MemcachedConfig
+        + client() MemcachedClientType
+    }
+    class LockFactory {
+        <<module>>
+        + build_job_lock_from_env(lock_dir) JobLock
+    }
+    class ScheduledJobs {
+        <<module>>
+        JOBS
+        + scheduled(...) decorator
+    }
+
+    Scheduler o--> JobLock
+    FileJobLock --|> JobLock
+    MemcachedJobLock --|> JobLock
+    MemcachedJobLock o--> MemcachedClient
+    MemcachedConfig o--> MemcachedClient
+    LockFactory --> FileJobLock
+    LockFactory --> MemcachedJobLock
+    MemcachedConfig --> MemcachedJobLock : configures
+    ScheduledJobs --> Scheduler : registered jobs
+```
