@@ -16,6 +16,7 @@ class Order(Base):
     __table_args__ = (
         Index("idx_orders_table_gen_status", "table_id", "generation", "status"),
         Index("idx_orders_status_id", "status", "id"),
+        Index("idx_orders_status_updated", "status", "updated_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -23,6 +24,7 @@ class Order(Base):
     generation: Mapped[int] = mapped_column(Integer, nullable=False)
     session_id: Mapped[str] = mapped_column(String(64), nullable=False)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default=PLACED)
     total_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)

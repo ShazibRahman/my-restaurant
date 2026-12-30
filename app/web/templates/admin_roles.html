@@ -1,0 +1,73 @@
+{% extends "admin_base.html" %}
+{% block title %}Roles · Admin · My Restaurant{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Roles</h1>
+    <p class="muted">Only the Super Admin can create, edit, or delete roles and permissions.</p>
+  </div>
+</div>
+
+<section class="card panel role-create-card">
+  <h2>Create role</h2>
+  <form method="post" action="{{ admin_base }}/roles" class="role-form" data-role-form
+        data-permissions-url="{{ admin_base }}/roles/permissions" data-selected-permissions="">
+    <div class="role-basics">
+      <div class="field">
+        <label for="create-role-name">Role name</label>
+        <input class="input" id="create-role-name" name="name" maxlength="80" required>
+      </div>
+      <div class="field">
+        <label for="create-role-description">Description</label>
+        <input class="input" id="create-role-description" name="description" maxlength="255">
+      </div>
+    </div>
+    <div class="permission-builder" data-permission-builder>
+      <div class="permission-builder-loading">Loading permissions…</div>
+    </div>
+    <div class="role-form-actions">
+      <button class="btn" type="submit">Create role</button>
+    </div>
+  </form>
+</section>
+
+{% for role in roles %}
+<section class="card panel role-card">
+  <h2>{{ role.name }} <span class="muted">· {{ role.assigned_users }} assigned</span></h2>
+  <form method="post" action="{{ admin_base }}/roles/{{ role.id }}/update" class="role-form" data-role-form
+        data-permissions-url="{{ admin_base }}/roles/permissions"
+        data-selected-permissions="{{ role.permissions | join(' ') }}">
+    <div class="role-basics">
+      <div class="field">
+        <label for="role-{{ role.id }}-name">Role name</label>
+        <input class="input" id="role-{{ role.id }}-name" name="name" maxlength="80" value="{{ role.name }}" required>
+      </div>
+      <div class="field">
+        <label for="role-{{ role.id }}-description">Description</label>
+        <input class="input" id="role-{{ role.id }}-description" name="description" maxlength="255" value="{{ role.description }}">
+      </div>
+    </div>
+    <div class="permission-builder" data-permission-builder>
+      <div class="permission-builder-loading">Loading permissions…</div>
+    </div>
+    <div class="role-form-actions">
+      <button class="btn" type="submit">Save role</button>
+    </div>
+  </form>
+  <div class="role-card-actions">
+  {% if role.assigned_users == 0 %}
+  <form method="post" action="{{ admin_base }}/roles/{{ role.id }}/delete" data-confirm="Delete role {{ role.name }}?">
+    <button class="btn btn-danger btn-sm" type="submit">Delete role</button>
+  </form>
+  {% else %}
+  <p class="small muted">Assigned to {{ role.assigned_users }} user{{ '' if role.assigned_users == 1 else 's' }} — reassign them before deleting.</p>
+  {% endif %}
+  </div>
+</section>
+{% else %}
+<p class="muted">No roles yet.</p>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script src="/static/roles.js"></script>
+{% endblock %}

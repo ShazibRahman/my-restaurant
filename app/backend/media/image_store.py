@@ -78,9 +78,10 @@ class ImageStore:
                 expected.add(thumb_name(filename))
         return expected
 
-    def cleanup_orphans(self, referenced: set[str], *, grace_seconds: float = 0) -> list[str]:
+    def cleanup_orphans(self, referenced: set[str], *, grace_seconds: float = 0,
+                        as_of: float | None = None) -> list[str]:
         expected = self.expected_names(referenced)
-        cutoff = time.time() - max(0.0, grace_seconds)
+        cutoff = (time.time() if as_of is None else as_of) - max(0.0, grace_seconds)
         removed: list[str] = []
         for adapter in self._cleanup_adapters:
             try:

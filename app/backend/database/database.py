@@ -9,6 +9,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..models import Base, Category
+from .migrations import run_migrations
 
 _immediate = ContextVar("sqlite_immediate", default=False)
 
@@ -66,6 +67,7 @@ class Database:
             with self.engine.begin() as conn:
                 categories_existed = inspect(conn).has_table("categories")
                 Base.metadata.create_all(bind=conn)
+                run_migrations(conn)
                 if not categories_existed:
                     conn.execute(Category.__table__.insert(), [
                         {"name": "Main Dish", "sort_order": 0, "is_active": True},

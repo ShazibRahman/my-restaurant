@@ -25,7 +25,6 @@
 
 <div class="page-head">
   <div>
-    <p class="eyebrow">Numbers</p>
     <h1>Reports &amp; earnings</h1>
     <p class="sub">Earnings count <strong>served</strong> orders by the time they were marked served; cancelled orders are excluded.</p>
   </div>
@@ -39,19 +38,19 @@
 
 <div class="kpi-grid">
   <div class="card kpi-card">
-    <p class="eyebrow">Earnings · selected day</p>
+    <p class="metric-label">Earnings · selected day</p>
     <div class="kpi-value">{{ currency_symbol }}{{ a.day_earnings_cents | money }}</div>
     <p class="kpi-sub">{{ a.selected_date_label }}</p>
     <p class="kpi-foot">{{ a.day_orders_count }} served order{{ '' if a.day_orders_count == 1 else 's' }} · avg {{ currency_symbol }}{{ a.day_avg_cents | money }}</p>
   </div>
   <div class="card kpi-card">
-    <p class="eyebrow">Earnings · {{ a.month_label }}</p>
+    <p class="metric-label">Earnings · {{ a.month_label }}</p>
     <div class="kpi-value">{{ currency_symbol }}{{ a.month_earnings_cents | money }}</div>
     <p class="kpi-sub">Month to date</p>
     <p class="kpi-foot">{{ a.month_orders_count }} served order{{ '' if a.month_orders_count == 1 else 's' }}</p>
   </div>
   <div class="card kpi-card">
-    <p class="eyebrow">Best seller · selected day</p>
+    <p class="metric-label">Best seller · selected day</p>
     {% if a.best_seller_day %}
     <div class="kpi-value kpi-value-name">{{ a.best_seller_day.name }}</div>
     <p class="kpi-sub">{{ a.best_seller_day.qty }} sold · {{ currency_symbol }}{{ a.best_seller_day.revenue_cents | money }}</p>
@@ -62,10 +61,10 @@
     {% endif %}
   </div>
   <div class="card kpi-card">
-    <p class="eyebrow">Open right now</p>
+    <p class="metric-label">Open right now</p>
     <div class="kpi-value">{{ a.open_orders_count }}</div>
     <p class="kpi-sub">order{{ '' if a.open_orders_count == 1 else 's' }} not served yet</p>
-    <p class="kpi-foot">{{ currency_symbol }}{{ a.open_orders_cents | money }} pending · <a href="{{ admin_base }}/orders">Open board →</a></p>
+    <p class="kpi-foot">{{ currency_symbol }}{{ a.open_orders_cents | money }} pending{% if can('orders:view') %} · <a href="{{ admin_base }}/orders">Open board →</a>{% endif %}</p>
   </div>
 </div>
 

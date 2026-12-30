@@ -3,7 +3,6 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <p class="eyebrow">House preferences</p>
     <h1>Settings</h1>
     <p class="sub">Currency shown to customers and on tickets. Default is Indian Rupee (INR, ₹).</p>
   </div>
@@ -11,6 +10,7 @@
 
 <div class="settings-grid">
   <form method="post" action="{{ admin_base }}/settings" class="card panel">
+    {% if not can('settings:edit') %}<fieldset disabled>{% endif %}
     <h2>Currency</h2>
     <p class="hint">Used across the menu, cart and order totals. Existing placed orders keep their original prices.</p>
     <div class="form-grid">
@@ -26,19 +26,21 @@
         <button class="btn" type="submit">Save settings</button>
       </div>
     </div>
+    {% if not can('settings:edit') %}</fieldset>{% endif %}
   </form>
 
   <div class="card panel">
-    <p class="eyebrow">Live preview</p>
+    <p class="metric-label">Live preview</p>
     <div class="preview-amount" id="currency-preview-amount">{{ currency_symbol }}1250.00</div>
     <p class="small muted" id="currency-preview-line" style="margin-top: 8px;">Dishes will show as {{ currency_symbol }}250.00 · {{ settings.currency_code }}</p>
   </div>
 </div>
 
 <div class="settings-grid" style="margin-top: 18px;">
+  {% if is_super_admin %}
   <form method="post" action="{{ admin_base }}/settings/password" class="card panel">
     <h2>Account security</h2>
-    <p class="hint">Signed in as <strong>{{ admin_username or "admin" }}</strong>. Changing your password signs out every other device.</p>
+    <p class="hint">Signed in as <strong>{{ admin_username or "admin" }}</strong>. Changing your password signs out every other device signed in to this account.</p>
     <div class="form-grid">
       <div class="field wide">
         <label for="current-password">Current password</label>
@@ -57,13 +59,14 @@
       </div>
     </div>
   </form>
+  {% endif %}
 
   <div class="card panel">
-    <h2>Sign out everywhere</h2>
-    <p class="hint">Invalidates every signed-in admin browser session, including this one. You will need to sign in again.</p>
-    <form method="post" action="{{ admin_base }}/logout-all" data-confirm="Sign out of every admin session on all devices?"
+    <h2>Sign out of this account</h2>
+    <p class="hint">Invalidates every signed-in session for this account, including this one. Other staff accounts stay signed in. You will need to sign in again.</p>
+    <form method="post" action="{{ admin_base }}/logout-all" data-confirm="Sign out of all sessions for this account on all devices?"
           data-confirm-label="Sign out">
-      <button class="btn btn-danger" type="submit">Sign out all devices</button>
+      <button class="btn btn-danger" type="submit">Sign out all devices for this account</button>
     </form>
   </div>
 </div>

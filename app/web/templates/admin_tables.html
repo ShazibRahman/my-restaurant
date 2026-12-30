@@ -3,7 +3,6 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <p class="eyebrow">Dining room</p>
     <h1>Tables &amp; QR codes</h1>
     <p class="sub">One printed QR per table lasts across groups. Close a table when a group finishes so the next group starts fresh with the same QR.</p>
   </div>
@@ -14,6 +13,7 @@
 <div class="flash err">QR links use this server's address. Set the <code>PUBLIC_BASE_URL</code> environment variable to your server's Wi-Fi LAN IP or domain (e.g. <code>http://192.168.1.50:8000</code>) so phones can open the QR codes.</div>
 {% endif %}
 
+{% if can('tables:create') %}
 <details class="card panel">
   <summary class="panel-summary"><h2>Add a table</h2><span class="btn btn-outline btn-sm">New table</span></summary>
   <form method="post" action="{{ admin_base }}/tables" class="form-grid">
@@ -24,9 +24,10 @@
     <div class="field"><label>&nbsp;</label><button class="btn" type="submit">Add table</button></div>
   </form>
 </details>
+{% endif %}
 
 {% if not tables %}
-<div class="card empty-state">No tables yet — add one above to generate its QR code.</div>
+<div class="card empty-state">No tables yet{% if can('tables:create') %} — add one above to generate its QR code{% endif %}.</div>
 {% else %}
 <div class="card table-list">
   {% for t in tables %}
@@ -43,6 +44,7 @@
       {% if t.has_billable_orders %}
       <a class="btn btn-outline btn-sm" href="{{ admin_base }}/tables/{{ t.id }}/receipt" target="_blank" rel="noopener">Print table receipt</a>
       {% endif %}
+      {% if can('tables:edit') %}
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/reset-orderer">
         <input type="hidden" name="generation" value="{{ t.generation }}">
         <button class="btn btn-outline btn-sm" type="submit">Reset orderer</button>
@@ -59,6 +61,7 @@
         <input type="hidden" name="generation" value="{{ t.generation }}">
         <button class="btn btn-danger btn-sm" type="submit">Rotate QR</button>
       </form>
+      {% endif %}
     </div>
   </div>
   {% endfor %}

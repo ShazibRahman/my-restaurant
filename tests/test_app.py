@@ -109,6 +109,44 @@ class CustomerAppTests(HttpBase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("already submitted", r.text)
 
+    def test_menu_js_bfcache_unlocks_and_respects_view_only(self):
+        js = (STATIC_DIR / "menu.js").read_text()
+        self.assertIn("form.dataset.canOrder", js)
+        self.assertIn("if (!canOrder)", js)
+        self.assertIn("placeBtn.dataset.locked = ''", js)
+        self.assertIn("placeBtn.textContent = 'Place order'", js)
+        self.assertIn("event.persisted", js)
+
+    def test_ui_mobile_targets_overlay_and_disabled_states(self):
+        css = (STATIC_DIR / "style.css").read_text()
+        for snippet in (
+            "min-height: 44px",
+            "body.sidebar-open .toast-stack { display: none; }",
+            ".toast-stack { position: fixed; top: 70px; right: 22px; z-index: 54;",
+            ".orders-link.is-disabled:hover",
+            "border-color: var(--line-strong)",
+            ".mobile-menu-btn { width: 44px; height: 44px; flex: 0 0 44px; }",
+            ".notif-bell { width: 44px; height: 44px; background: var(--paper); }",
+            ".btn-sm { min-height: 44px; min-width: 44px; }",
+        ):
+            self.assertIn(snippet, css)
+
+    def test_cancelled_order_shows_explanation_and_no_charge(self):
+        alice = self.scan()
+        cart = json.dumps({str(self.ids["biryani"]): 1})
+        self.assertEqual(alice.post("/orders", data={"cart": cart}, follow_redirects=False).status_code, 303)
+        with self.app.state.database.new_session() as session:
+            from app.backend.services import OrderService
+            OrderService(session).set_status(1, "cancelled")
+        page = alice.get("/orders").text
+        self.assertIn("cancelled and is not billed", page)
+        self.assertIn("Order total (cancelled — not billed)", page)
+        self.assertIn("₹0.00", page)
+        sara = self.scan()
+        other_page = sara.get("/orders").text
+        self.assertIn("cancelled and is not billed", other_page)
+        self.assertNotIn("Placed by another phone", other_page)
+
     def test_custom_confirm_dialog_replaces_browser_confirm(self):
         alice = self.scan()
         cart = {str(self.ids["biryani"]): 1}
@@ -232,6 +270,11 @@ class CustomerAppTests(HttpBase):
         self.assertIn('<a class="orders-link" href="/orders" data-orders-link>', alice.get("/menu").text)
 
         sara = self.scan()
+        sara_menu = sara.get("/menu").text
+        self.assertIn('data-can-order="false"', sara_menu)
+        self.assertIn('data-inc aria-label="Add one Biryani" disabled', sara_menu)
+        self.assertIn('data-dec aria-label="Remove one Biryani" disabled', sara_menu)
+        self.assertIn("View-only", sara_menu)
         r = sara.get("/orders")
         self.assertEqual(r.status_code, 200)
         self.assertIn("Biryani", r.text)
@@ -253,6 +296,55 @@ class CustomerAppTests(HttpBase):
         r = alice.get("/orders")
         self.assertIn("Order #1", r.text)
         self.assertIn("Order #2", r.text)
+
+    def test_rotate_qr_revokes_existing_customer_cookies(self):
+        alice = self.scan()
+        cart = json.dumps({str(self.ids["coke"]): 1})
+        self.assertEqual(alice.post("/orders", data={"cart": cart}, follow_redirects=False).status_code, 303)
+        admin = self.admin()
+        r = admin.post(
+            f"/admin/tables/{self.ids['table_id']}/rotate-qr", follow_redirects=False,
+        )
+        self.assertEqual(r.status_code, 303)
+        blocked_menu = alice.get("/menu", follow_redirects=False)
+        self.assertEqual(blocked_menu.status_code, 403)
+        self.assertIn("QR code changed", blocked_menu.text)
+        self.assertIn("scan the current QR code", blocked_menu.text)
+        self.assertNotIn("sitting has ended", blocked_menu.text.lower())
+        self.assertEqual(alice.get("/orders", follow_redirects=False).status_code, 403)
+        self.assertEqual(alice.post("/orders", data={"cart": cart}, follow_redirects=False).status_code, 403)
+
+        from app.backend.services import TableService
+        with self.app.state.database.new_session() as db_s:
+            table = TableService(db_s).get_current(self.ids["table_id"], 1)
+        self.assertIsNotNone(table)
+        self.assertNotEqual(table.qr_token, self.ids["qr_token"])
+        self.assertEqual(self.client().get(f"/t/{self.ids['qr_token']}", follow_redirects=False).status_code, 404)
+        # Rescanning with the same phone/session restores access to the same sitting/orders.
+        helpers.scan_table(alice, table.qr_token)
+        self.assertEqual(alice.get("/menu").status_code, 200)
+        self.assertIn("Biryani", alice.get("/menu").text)
+        self.assertIn("Order #1", alice.get("/orders").text)
+        fresh = self.client()
+        helpers.scan_table(fresh, table.qr_token)
+        self.assertEqual(fresh.get("/menu").status_code, 200)
+        self.assertEqual(fresh.get("/orders").status_code, 200)
+
+    def test_legacy_customer_cookie_without_qr_requires_rescan(self):
+        from app.backend.security import CookieService
+
+        alice = self.scan()
+        sid = CookieService.read_cookie(alice.cookies.get("cust_session"), helpers.SECRET, "cust")["sid"]
+        legacy = CookieService.make_cookie(
+            {"sid": sid, "tid": self.ids["table_id"], "gen": 1},
+            helpers.SECRET, "cust", 3600,
+        )
+        bad = self.client()
+        bad.cookies.set("cust_session", legacy)
+        r = bad.get("/menu", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/")
+        self.assertEqual(bad.post("/orders", data={"cart": "{}"}, follow_redirects=False).status_code, 403)
 
     def test_table_auto_opens_after_one_hour_once_served(self):
         import time as _time

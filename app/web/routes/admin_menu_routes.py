@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import ValidationError as PydanticValidationError
 
@@ -12,6 +12,7 @@ from ..dependencies import (
     AdminCtx,
     MenuSvc,
     redirect_to,
+    require_permission,
 )
 from ..form_action import execute_action, run_action
 from ..rendering import render_admin
@@ -20,7 +21,7 @@ router = APIRouter()
 logger = logging.getLogger("restaurant.menu")
 
 
-@router.get("/menu")
+@router.get("/menu", dependencies=[Depends(require_permission("menu:view"))])
 def admin_menu(request: Request, ctx: AdminCtx, menus: MenuSvc):
     return render_admin(request, ctx, "admin_menu.html", {
         "menu": menus.get_menu(include_hidden=True),
@@ -35,7 +36,7 @@ def _category_form(name: str, sort_order: str, is_active: bool) -> CategoryIn:
     return CategoryIn(name=name, sort_order=order, is_active=is_active)
 
 
-@router.post("/categories")
+@router.post("/categories", dependencies=[Depends(require_permission("menu:create"))])
 def admin_category_create(request: Request, ctx: AdminCtx, menus: MenuSvc,
                           name: str = Form(""), sort_order: str = Form("0"),
                           is_active: bool = Form(False)):
@@ -54,7 +55,7 @@ def admin_category_create(request: Request, ctx: AdminCtx, menus: MenuSvc,
     )
 
 
-@router.post("/categories/{category_id}/update")
+@router.post("/categories/{category_id}/update", dependencies=[Depends(require_permission("menu:edit"))])
 def admin_category_update(request: Request, ctx: AdminCtx, category_id: int, menus: MenuSvc,
                           name: str = Form(""), sort_order: str = Form("0"),
                           is_active: bool = Form(False)):
@@ -73,7 +74,7 @@ def admin_category_update(request: Request, ctx: AdminCtx, category_id: int, men
     )
 
 
-@router.post("/categories/{category_id}/delete")
+@router.post("/categories/{category_id}/delete", dependencies=[Depends(require_permission("menu:delete"))])
 def admin_category_delete(request: Request, ctx: AdminCtx, category_id: int, menus: MenuSvc):
     path = admin_url(request, "/menu")
 
@@ -127,7 +128,7 @@ def _handle_item_save(request: Request, ctx: AdminCtx, menus: MenuSvc, item_id: 
     return redirect_to(path, ok="Menu item saved.")
 
 
-@router.post("/items")
+@router.post("/items", dependencies=[Depends(require_permission("menu:create"))])
 def admin_item_create(request: Request, ctx: AdminCtx, menus: MenuSvc,
                       category_id: int = Form(0), name: str = Form(""),
                       description: str = Form(""), price: str = Form(""),
@@ -137,7 +138,7 @@ def admin_item_create(request: Request, ctx: AdminCtx, menus: MenuSvc,
                              price, is_veg, is_available, False, image)
 
 
-@router.post("/items/{item_id}/update")
+@router.post("/items/{item_id}/update", dependencies=[Depends(require_permission("menu:edit"))])
 def admin_item_update(request: Request, ctx: AdminCtx, item_id: int, menus: MenuSvc,
                       category_id: int = Form(0), name: str = Form(""),
                       description: str = Form(""), price: str = Form(""),
@@ -148,7 +149,7 @@ def admin_item_update(request: Request, ctx: AdminCtx, item_id: int, menus: Menu
                              price, is_veg, is_available, remove_image, image)
 
 
-@router.post("/items/{item_id}/delete")
+@router.post("/items/{item_id}/delete", dependencies=[Depends(require_permission("menu:delete"))])
 def admin_item_delete(request: Request, ctx: AdminCtx, item_id: int, menus: MenuSvc):
     path = admin_url(request, "/menu")
 

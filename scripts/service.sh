@@ -7,7 +7,25 @@ cd "$ROOT"
 PID_FILE="$ROOT/data/my-restaurant.pid"
 LOG_DIR="$ROOT/data/logs"
 STARTUP_LOG="$LOG_DIR/startup.log"
-PROXY_IPS="${FORWARDED_ALLOW_IPS:-10.10.10.1}"
+resolve_proxy_ips() {
+  local env_file="${1:-$ROOT/.env}" from_file=""
+  if [ -z "${FORWARDED_ALLOW_IPS+x}" ] && [ -f "$env_file" ]; then
+    from_file="$("$ROOT/.venv/bin/python" - "$env_file" <<'PY'
+import sys
+from dotenv import dotenv_values
+value = dotenv_values(sys.argv[1]).get("FORWARDED_ALLOW_IPS")
+print("" if value is None else str(value).strip())
+PY
+)" || from_file=""
+    if [ -n "$from_file" ]; then
+      FORWARDED_ALLOW_IPS="$from_file"
+    fi
+  fi
+  printf '%s' "${FORWARDED_ALLOW_IPS:-${from_file:-127.0.0.1}}"
+}
+
+resolve_proxy_ips >/dev/null
+PROXY_IPS="${FORWARDED_ALLOW_IPS:-127.0.0.1}"
 CMD=(
   "$ROOT/.venv/bin/uvicorn" main:app
   --host 0.0.0.0 --port 8765 --workers 1
@@ -153,10 +171,12 @@ status() {
   fi
 }
 
-case "${1:-}" in
-  start) start ;;
-  stop) stop ;;
-  restart) stop; start ;;
-  status) status ;;
-  *) echo "usage: $0 {start|stop|restart|status}" >&2; exit 2 ;;
-esac
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop; start ;;
+    status) status ;;
+    *) echo "usage: $0 {start|stop|restart|status}" >&2; exit 2 ;;
+  esac
+fi

@@ -1,0 +1,155 @@
+{% extends "admin_base.html" %}
+{% block title %}Users · Admin · My Restaurant{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Users</h1>
+    <p class="muted">New staff accounts stay disabled until enabled and password setup is completed.</p>
+  </div>
+</div>
+
+<div class="card user-table-card">
+  {% if can('users:create') %}
+  <details class="user-create-details" {% if not users %}open{% endif %}>
+    <summary class="user-create-summary">
+      <span class="user-create-title">
+        <span class="user-create-plus" aria-hidden="true"></span>
+        <span>
+          <strong>Create staff user</strong>
+          <span class="small muted">New accounts stay disabled until enabled.</span>
+        </span>
+      </span>
+      <span class="btn btn-outline btn-sm">New user</span>
+    </summary>
+    <form method="post" action="{{ admin_base }}/users" class="user-create-form">
+      <div class="field">
+        <label for="new-user-name">Name</label>
+        <input class="input" id="new-user-name" name="name" maxlength="100" required>
+      </div>
+      <div class="field">
+        <label for="new-user-email">Email</label>
+        <input class="input" id="new-user-email" type="email" name="username" maxlength="254" required>
+      </div>
+      <div class="field">
+        <label for="new-user-role">Role</label>
+        <select class="input" id="new-user-role" name="role_id" required>
+          {% for role in roles %}<option value="{{ role.id }}">{{ role.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <button class="btn" type="submit">Create disabled user</button>
+    </form>
+  </details>
+  {% endif %}
+  <div class="user-table-head" aria-hidden="true">
+    <span>User</span>
+    <span>Role</span>
+    <span>Status</span>
+    <span>Actions</span>
+  </div>
+  <div class="user-table-body">
+  {% for user in users %}
+  <div class="user-row">
+    <div class="user-identity">
+      <span class="user-row-avatar" aria-hidden="true">{{ (user.name or user.username)[:1]|upper }}</span>
+      <span class="user-identity-text">
+        <strong>{{ user.name or user.username }}</strong>
+        <span>{{ user.username }}</span>
+      </span>
+    </div>
+    <div class="user-role">{% if user.is_super_admin %}Super Admin{% elif user.role_name %}{{ user.role_name }}{% else %}No role{% endif %}</div>
+    <div class="user-status">
+      <span class="pill status-{{ user.status | replace('_', '-') }}">{{ user.status | status_label }}</span>
+    </div>
+    <div class="user-row-actions">
+      {% if user.is_super_admin %}
+      <span class="protected-badge" title="Super Admin accounts are protected">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
+        Protected
+      </span>
+      {% else %}
+        {% if user.is_active and can('users:disable') %}
+        <form method="post" action="{{ admin_base }}/users/{{ user.id }}/disable" class="inline-form">
+          <button class="status-switch is-on" type="submit" role="switch" aria-checked="true" title="Disable {{ user.username }}" aria-label="Disable {{ user.name or user.username }}">
+            <span class="status-switch-track"><span class="status-switch-thumb"></span></span>
+            <span class="status-switch-label">Enabled</span>
+          </button>
+        </form>
+        {% elif not user.is_active and user.role_id and can('users:enable') and (password_reset_enabled or user.password_initialized_at) %}
+        <form method="post" action="{{ admin_base }}/users/{{ user.id }}/enable" class="inline-form">
+          <button class="status-switch" type="submit" role="switch" aria-checked="false" title="Enable {{ user.username }}" aria-label="Enable {{ user.name or user.username }}">
+            <span class="status-switch-track"><span class="status-switch-thumb"></span></span>
+            <span class="status-switch-label">Disabled</span>
+          </button>
+        </form>
+        {% elif not user.is_active and not user.role_id and can('users:enable') %}
+        <span class="status-switch is-disabled" role="switch" aria-checked="false" aria-disabled="true" title="Assign a role before enabling this user">
+          <span class="status-switch-track"><span class="status-switch-thumb"></span></span>
+          <span class="status-switch-label">Disabled</span>
+        </span>
+        {% endif %}
+        {% if can('users:edit') %}
+        <button class="icon-btn" type="button" data-user-edit="edit-user-{{ user.id }}" aria-label="Edit {{ user.username }}" title="Edit user">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L8 18l-4 1 1-4 11.5-11.5z"/></svg>
+        </button>
+        {% endif %}
+        {% if can('users:delete') %}
+        <form method="post" action="{{ admin_base }}/users/{{ user.id }}/delete" data-confirm="Delete {{ user.username }}?" data-confirm-label="Delete user" class="inline-form">
+          <button class="icon-btn icon-btn-danger" type="submit" aria-label="Delete {{ user.username }}" title="Delete user">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+          </button>
+        </form>
+        {% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not user.is_super_admin and can('users:edit') %}
+  <dialog class="user-edit-dialog" id="edit-user-{{ user.id }}" aria-labelledby="edit-user-title-{{ user.id }}">
+    <div class="user-edit-card">
+      <div class="user-edit-head">
+        <div>
+          <h2 id="edit-user-title-{{ user.id }}">Edit user</h2>
+          <p class="small muted">{{ user.username }}</p>
+        </div>
+        <button class="icon-btn" type="button" data-user-edit-close aria-label="Close edit dialog" title="Close">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <form method="post" action="{{ admin_base }}/users/{{ user.id }}/update" class="form-grid user-edit-form">
+        <div class="field">
+          <label for="user-{{ user.id }}-name">Name</label>
+          <input class="input" id="user-{{ user.id }}-name" name="name" maxlength="100" value="{{ user.name or '' }}" required>
+        </div>
+        <div class="field">
+          <label for="user-{{ user.id }}-email">Email</label>
+          <input class="input" id="user-{{ user.id }}-email" type="email" name="username" maxlength="254" value="{{ user.username }}" required>
+        </div>
+        <div class="field wide">
+          <label for="user-{{ user.id }}-role">Role</label>
+          <select class="input" id="user-{{ user.id }}-role" name="role_id" required>
+            {% for role in roles %}
+            <option value="{{ role.id }}" {% if role.id == user.role_id %}selected{% endif %}>{{ role.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="wide user-edit-actions">
+          <button class="btn btn-outline" type="button" data-user-edit-close>Cancel</button>
+          <button class="btn" type="submit">Save changes</button>
+        </div>
+      </form>
+      {% if is_super_admin and user.is_active and user.role_id and password_reset_enabled %}
+      <div class="user-edit-reset">
+        <form method="post" action="{{ admin_base }}/users/{{ user.id }}/reset-password">
+          <button class="btn btn-outline btn-sm" type="submit">Send password reset</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </dialog>
+  {% endif %}
+  {% else %}
+  <div class="empty-state">No users yet.</div>
+  {% endfor %}
+  </div>
+</div>
+{% endblock %}
