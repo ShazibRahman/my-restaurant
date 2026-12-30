@@ -42,6 +42,20 @@ class SchedulerTests(unittest.TestCase):
         now = datetime(2026, 12, 29, 2, 0, 0)
         self.assertEqual(seconds_until_cron("0 3 * * *", now), 3600)
 
+    def test_cron_now_uses_configured_timezone_for_naive_clock(self):
+        from zoneinfo import ZoneInfo
+        from app.backend.scheduler import Scheduler
+
+        tz = ZoneInfo("Asia/Kolkata")
+        sched = Scheduler(object(), tz=tz, now=lambda: datetime(2026, 1, 1, 2, 30, 0))
+        current = sched._current_now()
+        self.assertEqual(current.tzinfo, tz)
+        self.assertEqual(current.hour, 2)
+        aware = Scheduler(
+            object(), tz=tz, now=lambda: datetime(2026, 1, 1, 21, 30, tzinfo=ZoneInfo("UTC")),
+        )._current_now()
+        self.assertEqual(str(aware.tzinfo), "UTC")
+
     def test_fixed_delay_runs_repeatedly_with_app_and_stops(self):
         calls = []
         done = threading.Event()

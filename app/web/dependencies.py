@@ -7,18 +7,21 @@ from fastapi import Depends, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from ..backend.exceptions import AdminAuthError, CustomerAuthError
+from ..backend.exceptions import AdminAuthError, CustomerAuthError, ForbiddenError
 from ..backend.schemas import AdminUserOut, SettingsOut, TableOut
 from ..backend.services import (
+    AccountTokenService,
     AdminAuthService,
     AdminBoardService,
     AnalyticsService,
+    AuthorizationService,
     MenuService,
     NotificationService,
     OrderService,
-    PasswordResetService,
+    RoleManagementService,
     SettingsService,
     TableService,
+    UserManagementService,
 )
 from .admin_context import AdminContext
 from .admin_session import AdminSession
@@ -54,10 +57,37 @@ def get_admin_context(request: Request, session: DbSession) -> AdminContext:
     if admin is None:
         raise AdminAuthError()
     request.state.admin_user = admin
-    return AdminContext(session=session, admin=admin, settings=SettingsService(session).get_settings())
+    settings = SettingsService(session).get_settings()
+    with session.begin():
+        authz = AuthorizationService(session)
+        permissions = authz.permissions_for(admin)
+        landing_path = authz.landing_path(admin, permissions)
+    return AdminContext(
+        session=session, admin=admin, settings=settings,
+        permissions=permissions, landing_path=landing_path,
+    )
 
 
 AdminCtx = Annotated[AdminContext, Depends(get_admin_context)]
+
+
+def get_authorization_service(session: DbSession) -> AuthorizationService:
+    return AuthorizationService(session)
+
+
+AuthzSvc = Annotated[AuthorizationService, Depends(get_authorization_service)]
+
+
+def require_permission(permission: str):
+    def dependency(ctx: AdminCtx) -> None:
+        if not ctx.can(permission):
+            raise ForbiddenError("You do not have permission to perform this action.")
+    return dependency
+
+
+def require_super_admin(request: Request, ctx: AdminCtx) -> None:
+    if not ctx.admin.is_super_admin:
+        raise ForbiddenError("Super Admin access is required.")
 
 
 def get_menu_service(request: Request, session: DbSession) -> MenuService:
@@ -80,16 +110,25 @@ def get_admin_auth_service(session: DbSession) -> AdminAuthService:
     return AdminAuthService(session)
 
 
-def get_analytics_service(session: DbSession) -> AnalyticsService:
-    return AnalyticsService(session)
+def get_analytics_service(request: Request, session: DbSession) -> AnalyticsService:
+    return AnalyticsService(session, timezone=request.app.state.restaurant_timezone)
 
 
-def get_password_reset_service(session: DbSession) -> PasswordResetService:
-    return PasswordResetService(session)
+def get_account_token_service(request: Request, session: DbSession) -> AccountTokenService:
+    return AccountTokenService(session, config=request.app.state.account_token_config)
 
 
 def get_notification_service(session: DbSession) -> NotificationService:
     return NotificationService(session)
+
+
+def get_role_management_service(session: DbSession) -> RoleManagementService:
+    return RoleManagementService(session)
+
+
+def get_user_management_service(request: Request, session: DbSession) -> UserManagementService:
+    tokens = AccountTokenService(session, config=request.app.state.account_token_config)
+    return UserManagementService(session, tokens, request.app.state.account_email_cooldown)
 
 
 def get_admin_board_service(session: DbSession) -> AdminBoardService:
@@ -104,7 +143,9 @@ AdminBoardSvc = Annotated[AdminBoardService, Depends(get_admin_board_service)]
 SettingsSvc = Annotated[SettingsService, Depends(get_settings_service)]
 AdminAuthSvc = Annotated[AdminAuthService, Depends(get_admin_auth_service)]
 AnalyticsSvc = Annotated[AnalyticsService, Depends(get_analytics_service)]
-PasswordResetSvc = Annotated[PasswordResetService, Depends(get_password_reset_service)]
+AccountTokenSvc = Annotated[AccountTokenService, Depends(get_account_token_service)]
+RoleSvc = Annotated[RoleManagementService, Depends(get_role_management_service)]
+UserSvc = Annotated[UserManagementService, Depends(get_user_management_service)]
 
 
 def customer_session(request: Request) -> CustomerSessionData | None:
@@ -118,6 +159,8 @@ def require_customer(request: Request, tables: TableService) -> tuple[CustomerSe
     table = tables.get_current(sess.table_id, sess.generation)
     if table is None:
         raise CustomerAuthError("ended")
+    if table.qr_token != sess.qr_token:
+        raise CustomerAuthError("rotated")
     return sess, table
 
 

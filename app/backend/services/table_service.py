@@ -25,11 +25,17 @@ def table_out(table: DiningTable, totals: tuple[int, int] = (0, 0),
     )
 
 
+def should_release_if_idle(table: DiningTable, orders: list, now: int) -> bool:
+    return bool(
+        orders
+        and not any(o.status in OPEN_STATUSES for o in orders)
+        and now - max(o.updated_at for o in orders) >= AUTO_RELEASE_AFTER_SECONDS
+    )
+
+
 def release_if_idle(table: DiningTable, orders: list, now: int) -> bool:
     """Auto-open a fresh sitting once every order is terminal and the latest is >= 1 hour old."""
-    if not orders or any(o.status in OPEN_STATUSES for o in orders):
-        return False
-    if now - max(o.updated_at for o in orders) < AUTO_RELEASE_AFTER_SECONDS:
+    if not should_release_if_idle(table, orders, now):
         return False
     table.orderer_session_id = None
     table.generation = table.generation + 1
@@ -82,10 +88,19 @@ class TableService:
         return self.orders.list_for_table_generation(table.id, table.generation, limit=None)
 
     def list_tables(self) -> list[TableOut]:
-        with immediate_begin(self.session):
+        with self.session.begin():
             tables = self.tables.list_tables()
             current_orders = self.orders.list_for_table_generations([(t.id, t.generation) for t in tables])
             grouped: dict[int, list] = {}
+            for order in current_orders:
+                grouped.setdefault(order.table_id, []).append(order)
+            now = self._now()
+            if not any(should_release_if_idle(t, grouped.get(t.id, []), now) for t in tables):
+                return [table_snapshot(t, grouped.get(t.id, [])) for t in tables]
+        with immediate_begin(self.session):
+            tables = self.tables.list_tables()
+            current_orders = self.orders.list_for_table_generations([(t.id, t.generation) for t in tables])
+            grouped = {}
             for order in current_orders:
                 grouped.setdefault(order.table_id, []).append(order)
             now = self._now()
@@ -94,6 +109,13 @@ class TableService:
     def get_by_token(self, token: str) -> TableOut | None:
         if not isinstance(token, str) or not token:
             return None
+        with self.session.begin():
+            table = self.tables.get_by_token(token)
+            if table is None:
+                return None
+            orders = self._current_sitting_orders(table)
+            if not should_release_if_idle(table, orders, self._now()):
+                return table_snapshot(table, orders)
         with immediate_begin(self.session):
             table = self.tables.get_by_token(token)
             if table is None:
@@ -103,6 +125,13 @@ class TableService:
     def get_current(self, table_id: int, generation: int) -> TableOut | None:
         if not is_valid_id(table_id) or not is_valid_id(generation):
             return None
+        with self.session.begin():
+            table = self.tables.get_table(table_id)
+            if table is None:
+                return None
+            orders = self._current_sitting_orders(table)
+            if not should_release_if_idle(table, orders, self._now()):
+                return table_snapshot(table, orders) if table.generation == generation else None
         with immediate_begin(self.session):
             table = self.tables.get_table(table_id)
             if table is None:

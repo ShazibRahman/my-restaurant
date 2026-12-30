@@ -13,6 +13,7 @@ from ..dependencies import (
     OrderSvc,
     form_dict,
     parse_version,
+    require_permission,
 )
 from ..form_action import execute_action
 from ..pdf import order_receipt_pdf_response
@@ -22,7 +23,7 @@ router = APIRouter()
 logger = logging.getLogger("restaurant.orders")
 
 
-@router.get("/orders")
+@router.get("/orders", dependencies=[Depends(require_permission("orders:view"))])
 def admin_orders(request: Request, ctx: AdminCtx, boards: AdminBoardSvc):
     view = boards.page()
     return render_admin(request, ctx, "admin_orders.html", {
@@ -33,18 +34,18 @@ def admin_orders(request: Request, ctx: AdminCtx, boards: AdminBoardSvc):
     })
 
 
-@router.get("/orders/live")
+@router.get("/orders/live", dependencies=[Depends(require_permission("orders:view"))])
 def admin_orders_live(ctx: AdminCtx, boards: AdminBoardSvc) -> AdminLiveOut:
     return boards.live()
 
 
-@router.post("/notifications/read")
+@router.post("/notifications/read", dependencies=[Depends(require_permission("orders:view"))])
 def admin_notifications_read(ctx: AdminCtx, notifications: NotificationSvc):
     notifications.mark_all_read()
     return Response(status_code=204)
 
 
-@router.post("/orders/{order_id}/status")
+@router.post("/orders/{order_id}/status", dependencies=[Depends(require_permission("orders:edit"))])
 def admin_order_status(request: Request, ctx: AdminCtx, order_id: int, orders: OrderSvc,
                        new_status: str = Form(...), version: str | None = Form(None)):
     path = admin_url(request, "/orders")
@@ -61,12 +62,15 @@ def admin_order_status(request: Request, ctx: AdminCtx, order_id: int, orders: O
     )
 
 
-@router.get("/orders/{order_id}/receipt")
+@router.get("/orders/{order_id}/receipt", dependencies=[Depends(require_permission("orders:view"))])
 def admin_order_receipt(request: Request, ctx: AdminCtx, order_id: int, orders: OrderSvc):
-    return order_receipt_pdf_response(orders.get_receipt(order_id), ctx.settings, inline=True)
+    return order_receipt_pdf_response(
+        orders.get_receipt(order_id), ctx.settings, inline=True,
+        timezone=request.app.state.restaurant_timezone,
+    )
 
 
-@router.post("/orders/{order_id}/items/add")
+@router.post("/orders/{order_id}/items/add", dependencies=[Depends(require_permission("orders:edit"))])
 def admin_order_item_add(request: Request, ctx: AdminCtx, order_id: int, orders: OrderSvc,
                          item_id: int = Form(...), qty: int = Form(1),
                          version: str | None = Form(None), reason: str = Form("")):
@@ -84,7 +88,7 @@ def admin_order_item_add(request: Request, ctx: AdminCtx, order_id: int, orders:
     )
 
 
-@router.post("/orders/{order_id}/items/{item_id}/delete")
+@router.post("/orders/{order_id}/items/{item_id}/delete", dependencies=[Depends(require_permission("orders:edit"))])
 def admin_order_item_delete(request: Request, ctx: AdminCtx, order_id: int, item_id: int,
                             orders: OrderSvc, version: str | None = Form(None),
                             reason: str = Form("")):
@@ -102,7 +106,7 @@ def admin_order_item_delete(request: Request, ctx: AdminCtx, order_id: int, item
     )
 
 
-@router.get("/orders/{order_id}/edit")
+@router.get("/orders/{order_id}/edit", dependencies=[Depends(require_permission("orders:view"))])
 def admin_order_edit(request: Request, ctx: AdminCtx, order_id: int, menus: MenuSvc,
                      orders: OrderSvc):
     order = orders.get_admin_order(order_id)
@@ -114,7 +118,7 @@ def admin_order_edit(request: Request, ctx: AdminCtx, order_id: int, menus: Menu
     })
 
 
-@router.post("/orders/{order_id}/items")
+@router.post("/orders/{order_id}/items", dependencies=[Depends(require_permission("orders:edit"))])
 def admin_order_items(request: Request, ctx: AdminCtx, order_id: int, orders: OrderSvc,
                       form: dict = Depends(form_dict)):
     path = admin_url(request, f"/orders/{order_id}/edit")

@@ -5,6 +5,9 @@ import threading
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from ..config.timezone import DEFAULT_RESTAURANT_TIMEZONE
 
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
@@ -87,13 +90,15 @@ def _line_blocks(lines, sym: str, style: ReceiptStyle) -> list[dict]:
 
 class ReceiptPdfService:
     @classmethod
-    def order_pdf(cls, receipt, settings, *, style: ReceiptStyle | None = None) -> bytes:
+    def order_pdf(cls, receipt, settings, *, style: ReceiptStyle | None = None,
+                  timezone: ZoneInfo | None = None) -> bytes:
         style = style or _default_style()
+        tz = timezone or ZoneInfo(DEFAULT_RESTAURANT_TIMEZONE)
         sym = settings.currency_symbol
         blocks: list[dict] = []
         blocks.append({"kind": "text", "text": "MY RESTAURANT", "font": style.bold, "size": 12, "align": "center", "after": 1})
         blocks.append({"kind": "text", "text": "Order receipt", "font": style.regular, "size": 9, "align": "center", "after": 2})
-        when = datetime.fromtimestamp(receipt.created_at).strftime("%Y-%m-%d %H:%M")
+        when = datetime.fromtimestamp(receipt.created_at, tz).strftime("%Y-%m-%d %H:%M")
         blocks.append({"kind": "kv", "label": "Table", "value": receipt.table_name, "size": 8.5})
         blocks.append({"kind": "kv", "label": "Order", "value": f"#{receipt.order_id}", "size": 8.5})
         blocks.append({"kind": "kv", "label": "Time", "value": when, "size": 8.5})
@@ -115,19 +120,21 @@ class ReceiptPdfService:
         return cls._render(blocks, style=style, title=f"Receipt order #{receipt.order_id}")
 
     @classmethod
-    def table_pdf(cls, receipt, settings, *, style: ReceiptStyle | None = None) -> bytes:
+    def table_pdf(cls, receipt, settings, *, style: ReceiptStyle | None = None,
+                  timezone: ZoneInfo | None = None) -> bytes:
         style = style or _default_style()
+        tz = timezone or ZoneInfo(DEFAULT_RESTAURANT_TIMEZONE)
         sym = settings.currency_symbol
         blocks: list[dict] = []
         blocks.append({"kind": "text", "text": "MY RESTAURANT", "font": style.bold, "size": 12, "align": "center", "after": 1})
         blocks.append({"kind": "text", "text": "Table receipt", "font": style.regular, "size": 9, "align": "center", "after": 2})
-        when = datetime.fromtimestamp(receipt.generated_at).strftime("%Y-%m-%d %H:%M")
+        when = datetime.fromtimestamp(receipt.generated_at, tz).strftime("%Y-%m-%d %H:%M")
         blocks.append({"kind": "kv", "label": "Table", "value": receipt.table_name, "size": 8.5})
         blocks.append({"kind": "kv", "label": "Sitting", "value": f"#{receipt.generation}", "size": 8.5})
         blocks.append({"kind": "kv", "label": "Printed", "value": when, "size": 8.5})
         for order in receipt.orders:
             blocks.append({"kind": "rule"})
-            ordered = datetime.fromtimestamp(order.created_at).strftime("%Y-%m-%d %H:%M")
+            ordered = datetime.fromtimestamp(order.created_at, tz).strftime("%Y-%m-%d %H:%M")
             blocks.append({
                 "kind": "text", "text": f"Order #{order.order_id} ({ordered})",
                 "font": style.bold, "size": 8.5, "align": "left", "after": 1,

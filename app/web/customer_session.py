@@ -25,14 +25,16 @@ class CustomerSession:
             or not cls._valid_hex32(payload.get("sid"))
             or type(payload.get("tid")) is not int
             or type(payload.get("gen")) is not int
+            or not isinstance(payload.get("qr"), str) or not payload["qr"]
         ):
             return None
-        return CustomerSessionData(payload["sid"], payload["tid"], payload["gen"])
+        return CustomerSessionData(payload["sid"], payload["tid"], payload["gen"], payload["qr"])
 
     @classmethod
-    def issue(cls, request: Request, response: Response, sid: str, table_id: int, generation: int) -> None:
+    def issue(cls, request: Request, response: Response, sid: str, table_id: int,
+              generation: int, qr_token: str) -> None:
         value = CookieService.make_cookie(
-            {"sid": sid, "tid": table_id, "gen": generation},
+            {"sid": sid, "tid": table_id, "gen": generation, "qr": qr_token},
             request.app.state.secret_key, "cust", cls.MAX_AGE,
         )
         response.set_cookie(cls.COOKIE_NAME, value, max_age=cls.MAX_AGE, **cookie_attrs(request))

@@ -1,6 +1,11 @@
+import time
 from pathlib import Path
 
+from app.backend.database import immediate_begin
+from app.backend.models import AdminUser, Role
+from app.backend.repositories import AdminUserRepository, RolePermissionRepository, RoleRepository
 from app.backend.schemas import ItemIn, TableIn
+from app.backend.security import PasswordHasher
 from app.backend.services import MenuService, TableService
 from app.main import create_app
 
@@ -48,3 +53,39 @@ def scan_table(client, token: str) -> None:
 def login_admin(client, username: str = "admin", password: str = "s3cretpass") -> None:
     r = client.post("/admin/login", data={"username": username, "password": password}, follow_redirects=False)
     assert r.status_code == 303, r.status_code
+
+
+def seed_staff(app, email: str, permissions, *, name: str | None = None,
+               is_active: bool = True, password: str = "s3cretpass",
+               role_name: str | None = None, is_super_admin: bool = False) -> dict:
+    now = int(time.time())
+    with app.state.database.new_session() as session:
+        with immediate_begin(session):
+            role_repo = RoleRepository(session)
+            role = role_repo.get_by_name(role_name or f"role-{email}")
+            if role is None:
+                role = Role(
+                    name=role_name or f"role-{email}",
+                    description="",
+                    created_at=now,
+                    updated_at=now,
+                )
+                role_repo.add(role)
+                RolePermissionRepository(session).replace_for_role(role.id, permissions)
+            else:
+                RolePermissionRepository(session).replace_for_role(role.id, permissions)
+            hasher = PasswordHasher()
+            user = AdminUser(
+                name=name if name is not None else email.split("@")[0],
+                username=email.lower(),
+                password_hash=hasher.hash(password) if password else "",
+                is_active=is_active,
+                is_super_admin=is_super_admin,
+                role_id=None if is_super_admin else role.id,
+                password_initialized_at=now if password else None,
+                deleted_at=None,
+                session_version=1,
+                created_at=now,
+            )
+            AdminUserRepository(session).add_user(user)
+            return {"user_id": user.id, "role_id": role.id}

@@ -24,6 +24,7 @@ class PasswordHasherTests(unittest.TestCase):
         self.assertTrue(ph.verify(hashed, "correct horse battery"))
         self.assertFalse(ph.verify(hashed, "wrong"))
         self.assertFalse(ph.verify("not-a-hash", "whatever"))
+        self.assertFalse(ph.verify(hashed, "x" * 129))
         self.assertNotEqual(ph.hash("x" * 8), ph.hash("x" * 8))
 
     def test_password_policy(self):
@@ -192,6 +193,28 @@ class RequestBodyLimitMiddlewareTests(unittest.TestCase):
         client = self._client(10)
         response = client.post("/", content=(b"x" * 6 for _ in range(2)))
         self.assertEqual(response.status_code, 413)
+
+    def test_negative_content_length_still_enforces_actual_bytes(self):
+        client = self._client(10)
+        response = client.post("/", content=b"x" * 11, headers={"Content-Length": "-1"})
+        self.assertEqual(response.status_code, 413)
+
+    def test_many_small_chunks_replay_in_order(self):
+        from starlette.applications import Starlette
+        from starlette.responses import PlainTextResponse
+        from starlette.routing import Route
+        from starlette.testclient import TestClient
+
+        async def echo(request):
+            return PlainTextResponse((await request.body()).decode("ascii"))
+
+        app = Starlette(routes=[Route("/", echo, methods=["POST"])])
+        app.add_middleware(RequestBodyLimitMiddleware, max_bytes=10_000)
+        client = TestClient(app)
+        chunks = [str(i % 10).encode("ascii") for i in range(3_000)]
+        response = client.post("/", content=iter(chunks))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text, "".join(str(i % 10) for i in range(3_000)))
 
 
 if __name__ == "__main__":

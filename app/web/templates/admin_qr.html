@@ -3,7 +3,6 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <p class="eyebrow no-print">Print &amp; place</p>
     <h1>QR codes</h1>
     <p class="sub no-print">Check that each link below opens from a phone on the same Wi-Fi network before printing. Print at 100% scale and cut along the cards.</p>
   </div>
@@ -14,7 +13,7 @@
 </div>
 
 {% if not cards %}
-<div class="card empty-state no-print">Add a table first to generate its QR code. <a href="{{ admin_base }}/tables">Go to tables →</a></div>
+<div class="card empty-state no-print">{% if can('tables:create') %}Add a table first to generate its QR code.{% else %}No tables yet.{% endif %} <a href="{{ admin_base }}/tables">Go to tables →</a></div>
 {% else %}
 <div class="qr-grid">
   {% for card in cards %}

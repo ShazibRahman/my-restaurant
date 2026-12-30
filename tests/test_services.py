@@ -329,6 +329,48 @@ class AdminAuthServiceTests(ServiceTestBase):
         with self.factory() as s:
             self.assertEqual(s.query(models.AdminUser).count(), 1)
 
+    def test_password_change_between_verify_and_session_or_change_blocks_stale_password(self):
+        from unittest import mock
+
+        svc = AdminAuthService(self.session)
+        user = svc.bootstrap_admin("admin", "s3cretpass")
+        real_verify = svc._hasher.verify
+
+        def verify_then_reset(_hasher, hashed, plain):
+            verified = real_verify(hashed, plain)
+            if verified:
+                other = self.factory()
+                try:
+                    AdminAuthService(other).bootstrap_admin("admin", "newpassword1", reset=True)
+                finally:
+                    other.close()
+            return verified
+
+        with mock.patch.object(type(svc._hasher), "verify", autospec=True, side_effect=verify_then_reset):
+            self.assertIsNone(svc.start_session("admin", "s3cretpass"))
+
+        svc = AdminAuthService(self.session)
+        svc.bootstrap_admin("admin", "s3cretpass", reset=True)
+        real_hasher_verify = svc._hasher.verify
+
+        changed_once = False
+
+        def verify_then_change(_hasher, hashed, plain):
+            nonlocal changed_once
+            result = real_hasher_verify(hashed, plain)
+            if result and not changed_once:
+                changed_once = True
+                other = self.factory()
+                try:
+                    AdminAuthService(other).change_password(user.id, "s3cretpass", "changedpass1")
+                finally:
+                    other.close()
+            return result
+
+        with mock.patch.object(type(svc._hasher), "verify", autospec=True, side_effect=verify_then_change):
+            with self.assertRaises(DomainValidationError):
+                svc.change_password(user.id, "s3cretpass", "anotherpass1")
+
     def test_start_session_rotates_version_and_invalidates_prior_login(self):
         svc = AdminAuthService(self.session)
         user = svc.bootstrap_admin("admin", "s3cretpass")
@@ -386,6 +428,34 @@ class AdminAuthServiceTests(ServiceTestBase):
         for bad in ("", "bad username", "x" * 65):
             with self.assertRaises(DomainValidationError):
                 AdminAuthService(self.session).bootstrap_admin(bad, "s3cretpass", reset=True)
+
+
+class AnalyticsTimezoneTests(ServiceTestBase):
+    def test_analytics_day_and_hour_use_restaurant_timezone(self):
+        from zoneinfo import ZoneInfo
+
+        t_id = self.table_svc.create_table(TableIn(name="Timezone Table"))
+        item_id = self.make_item("Tz Dish", "100.00")
+        oid = self.order_svc.place_order(t_id, 1, "a" * 32, {item_id: 1})
+        self.order_svc.set_status(oid, "served")
+        # 19:00 UTC == 00:30 next day in Asia/Kolkata
+        utc_ts = int(datetime(2026, 12, 20, 19, 0, tzinfo=ZoneInfo("UTC")).timestamp())
+        with self.session.begin():
+            self.order_svc.orders.get_order(oid).updated_at = utc_ts
+            self.session.flush()
+
+        settings = SettingsOut(currency_code="INR", currency_symbol="₹")
+        ist = AnalyticsService(self.session, timezone=ZoneInfo("Asia/Kolkata")).get_analytics(
+            "2026-12-21", "2026-12", settings,
+        )
+        self.assertEqual(ist.day_orders_count, 1)
+        self.assertEqual(ist.hourly_bars[0].value_label.split(" · ")[1], "₹100.00")
+
+        utc = AnalyticsService(self.session, timezone=ZoneInfo("UTC")).get_analytics(
+            "2026-12-20", "2026-12", settings,
+        )
+        self.assertEqual(utc.day_orders_count, 1)
+        self.assertEqual(utc.hourly_bars[19].value_label.split(" · ")[1], "₹100.00")
 
 
 class SettingsServiceTests(ServiceTestBase):
@@ -518,6 +588,33 @@ class MenuServiceTests(ServiceTestBase):
         self.assertIn(side_item, after2["Dessert"])
         self.assertNotIn(side_item, after2["Beverage"])
 
+    def test_table_and_board_reads_do_not_open_immediate_transactions_unless_releasing(self):
+        from unittest import mock
+
+        from app.backend.services import AdminBoardService
+        from app.backend.services import table_service as table_module
+        from app.backend.services import admin_board as board_module
+        from app.backend.database import immediate_begin as real_immediate
+
+        self.table_svc.create_table(TableIn(name="Read Lock Table"))
+        self.table_svc.list_tables()[0]
+        calls = []
+
+        def record_immediate(session):
+            calls.append(session)
+            return real_immediate(session)
+
+        with mock.patch.object(table_module, "immediate_begin", side_effect=record_immediate), \
+                mock.patch.object(board_module, "immediate_begin", side_effect=record_immediate, create=True):
+            tables = self.table_svc.list_tables()
+            t = tables[0]
+            self.table_svc.get_by_token(t.qr_token)
+            self.table_svc.get_current(t.id, t.generation)
+            board = AdminBoardService(self.session)
+            board.page()
+            board.live()
+        self.assertEqual(calls, [])
+
     def test_tables_tokens_orderer_and_sittings(self):
         t1 = self.table_svc.create_table(TableIn(name="Table 1"))
         t2 = self.table_svc.create_table(TableIn(name="Table 2"))
@@ -617,6 +714,24 @@ class OrderServiceTests(ServiceTestBase):
         self.assertIsNone(self.table_svc.get_current(t2, 1).orderer_session_id)
         self.assertEqual(self._order(oid).model_dump(), before_order)
         self.assertEqual(self.table_svc.get_current(self.t_id, 1).orderer_session_id, sid)
+
+    def test_place_order_request_id_replay_after_edit_does_not_duplicate(self):
+        sid, rid = "a" * 32, "c" * 32
+        oid = self.order_svc.place_order(
+            self.t_id, 1, sid, {self.coke: 1}, request_id=rid,
+        )
+        self.order_svc.admin_update_items(oid, {self.coke: 2}, reason="Extra coke")
+        replay = self.order_svc.place_order(
+            self.t_id, 1, sid, {self.coke: 1}, request_id=rid,
+        )
+        self.assertEqual(replay, oid)
+        self.assertEqual(len(self.order_svc.get_customer_orders(self.t_id, 1, sid).orders), 1)
+        self.assertEqual(self._order(oid).lines[0].qty, 2)
+        # A genuinely different cart with the same request_id still conflicts.
+        with self.assertRaises(ConflictError):
+            self.order_svc.place_order(
+                self.t_id, 1, sid, {self.biryani: 1}, request_id=rid,
+            )
 
     def test_place_order_invalid_request_id(self):
         for bad in ("short", "a" * 65, "bad request id!!", 1234567890123456):
@@ -773,6 +888,26 @@ class OrderServiceTests(ServiceTestBase):
         page = self.order_svc.get_customer_orders(self.t_id, 1, "a" * 32)
         self.assertFalse(page.orders[0].can_edit_order)
         self.assertEqual(page.orders[0].total_cents, 29000)
+
+    def test_customer_stale_version_wins_over_expired_edit_window(self):
+        oid = self._place({self.biryani: 1})
+        with self.session.begin():
+            order = self.order_svc.orders.get_order(oid)
+            order.version = 2
+            order.created_at = int(time.time()) - 61
+            self.session.flush()
+        for call in (
+            lambda: self.order_svc.customer_update_items(
+                oid, self.t_id, 1, "a" * 32, {self.biryani: 2}, expected_version=1,
+            ),
+            lambda: self.order_svc.customer_delete_order_item(
+                oid, self.t_id, 1, "a" * 32, self.biryani, expected_version=1,
+            ),
+        ):
+            with self.assertRaises(ConflictError) as ctx:
+                call()
+            self.assertIn("changed in another window", str(ctx.exception))
+            self.assertNotIn("one minute", str(ctx.exception))
 
         # 60 seconds old still editable
         oid2 = self._place({self.coke: 1}, sid="a" * 32)
@@ -1293,8 +1428,8 @@ class OrderServiceTests(ServiceTestBase):
         self.order_svc.set_status(oid2, "served")
         now = int(time.time())
         with self.session.begin():
-            self.order_svc.orders.get_order(oid1).updated_at = now - 3599
-            self.order_svc.orders.get_order(oid2).updated_at = now - 3599
+            self.order_svc.orders.get_order(oid1).updated_at = now - 3500
+            self.order_svc.orders.get_order(oid2).updated_at = now - 3500
             self.session.flush()
         # after 59m59s still locked (sitting 1)
         still = self.table_svc.list_tables()[0]
@@ -1302,8 +1437,8 @@ class OrderServiceTests(ServiceTestBase):
         self.assertTrue(still.orderer_locked)
         # after 1 hour the table auto-opens as a fresh sitting
         with self.session.begin():
-            self.order_svc.orders.get_order(oid1).updated_at = now - 3601
-            self.order_svc.orders.get_order(oid2).updated_at = now - 3600
+            self.order_svc.orders.get_order(oid1).updated_at = now - 3700
+            self.order_svc.orders.get_order(oid2).updated_at = now - 3700
             self.session.flush()
         opened = self.table_svc.list_tables()[0]
         self.assertEqual(opened.generation, 2)

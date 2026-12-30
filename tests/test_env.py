@@ -11,6 +11,18 @@ from app.backend.config.image_cleanup import image_cleanup_grace_seconds
 from app.backend.config.paths import resolve_db_path, resolve_upload_dir
 from app.backend.config.public_url import resolve_public_base_url
 from app.backend.config.secret import resolve_secret_key
+from app.backend.config.timezone import restaurant_timezone
+
+
+class TimezoneConfigTests(unittest.TestCase):
+    def test_restaurant_timezone_env_and_default(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(str(restaurant_timezone()), "Asia/Kolkata")
+        with mock.patch.dict(os.environ, {"RESTAURANT_TIMEZONE": "America/New_York"}, clear=True):
+            self.assertEqual(str(restaurant_timezone()), "America/New_York")
+        with mock.patch.dict(os.environ, {"RESTAURANT_TIMEZONE": "Not/AZone"}, clear=True):
+            with self.assertRaises(Exception):
+                restaurant_timezone()
 
 
 class EnvFileTests(unittest.TestCase):

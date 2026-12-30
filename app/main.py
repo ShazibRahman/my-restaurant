@@ -6,12 +6,14 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from .backend.config.account_tokens import AccountTokenConfig
 from .backend.config.admin import AdminConfig
 from .backend.config.bot_blocker import BotBlockerConfig
 from .backend.config.image_cleanup import image_cleanup_grace_seconds
 from .backend.config.paths import resolve_db_path, resolve_upload_dir
 from .backend.config.public_url import resolve_public_base_url, valid_public_base_url
 from .backend.config.s3 import build_s3_image_service
+from .backend.config.timezone import restaurant_timezone
 from .backend.config.secret import resolve_secret_key
 from .backend.database import Database
 from .backend.emailing import build_email_sender_from_env
@@ -30,8 +32,10 @@ from .web.routes import (
     admin_menu_routes,
     admin_order_routes,
     admin_password_reset_routes,
+    admin_role_routes,
     admin_settings_routes,
     admin_table_routes,
+    admin_user_routes,
     customer_routes,
 )
 
@@ -81,19 +85,26 @@ def create_app(
     )
     app.state.public_base_url = resolve_public_base_url(public_base_url)
     app.state.image_cleanup_grace_seconds = image_cleanup_grace_seconds()
+    app.state.restaurant_timezone = restaurant_timezone()
+    app.state.account_token_config = AccountTokenConfig.from_env()
+    app.state.account_email_cooldown = InMemoryResetCooldown(
+        ttl_seconds=app.state.account_token_config.email_cooldown_seconds
+    )
     resolved_email_sender = build_email_sender_from_env() if email_sender is _UNSET else email_sender
     if resolved_email_sender is not None and not valid_public_base_url(app.state.public_base_url):
         logger.warning("email_disabled reason=invalid_public_base_url")
         resolved_email_sender = None
     app.state.email_sender = resolved_email_sender
-    app.state.templates = templates_for()
+    app.state.templates = templates_for(app.state.restaurant_timezone)
 
     app.state.database = Database(resolved_db)
     app.state.database.init_schema()
     app.router.add_event_handler("shutdown", lambda: app.state.database.dispose())
     app.state.session_factory = app.state.database.session_factory
     app.state.job_lock = build_job_lock_from_env(Path(resolved_db).resolve().parent)
-    scheduler = Scheduler(app, jobs=JOBS, lock=app.state.job_lock)
+    scheduler = Scheduler(
+        app, jobs=JOBS, lock=app.state.job_lock, tz=app.state.restaurant_timezone,
+    )
     app.state.scheduler = scheduler
     app.router.add_event_handler("shutdown", scheduler.stop)
     admin_path_policy = AdminPathPolicy(
@@ -137,6 +148,8 @@ def create_app(
         admin_analytics_routes.router,
         admin_order_routes.router,
         admin_menu_routes.router,
+        admin_role_routes.router,
+        admin_user_routes.router,
         admin_table_routes.router,
         admin_settings_routes.router,
     ):

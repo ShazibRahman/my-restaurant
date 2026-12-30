@@ -8,8 +8,8 @@
   {% if placed %}<div class="flash ok" role="status">Order placed — we'll bring it over.</div>{% endif %}
   <header class="table-head">
     <div>
-      <p class="eyebrow">{{ table.name }}</p>
-      <h1>At your table</h1>
+      <h1>{{ table.name }}</h1>
+      <p class="sub">Your table orders</p>
     </div>
     <div class="table-head-actions">
       <a class="orders-link" href="/menu">← Back to menu</a>
@@ -76,7 +76,7 @@
         {% endfor %}
       </div>
       <div class="order-total">
-        <span>Order total</span>
+        <span>{% if order.status == 'cancelled' %}Order total (cancelled — not billed){% else %}Order total{% endif %}</span>
         <span>{{ currency_symbol }}{{ order.total_cents | money }}</span>
       </div>
 
@@ -104,6 +104,8 @@
           <div class="drinks-foot"><button class="btn btn-sm" type="submit">Save changes</button></div>
         </form>
       </div>
+      {% elif order.status == 'cancelled' %}
+      <p class="small muted" style="margin-top: 10px;">This order was cancelled and is not billed. <a href="/menu">Order again from the menu</a> or ask at the counter.</p>
       {% elif order.is_owner and order.status == 'placed' %}
       <p class="small muted" style="margin-top: 10px;">The one minute to change this order has passed — please ask at the counter to change it.</p>
       {% elif order.is_owner and order.status == 'preparing' %}

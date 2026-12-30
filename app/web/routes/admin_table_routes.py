@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Depends, Form, Request
 
 from ...backend.media import QrService
 from ...backend.schemas import TableIn
@@ -10,6 +10,7 @@ from ..dependencies import (
     OrderSvc,
     TableSvc,
     parse_version,
+    require_permission,
     safe_return_to,
 )
 from ..form_action import execute_action
@@ -20,7 +21,7 @@ router = APIRouter()
 logger = logging.getLogger("restaurant.tables")
 
 
-@router.get("/tables")
+@router.get("/tables", dependencies=[Depends(require_permission("tables:view"))])
 def admin_tables(request: Request, ctx: AdminCtx, tables: TableSvc):
     return render_admin(request, ctx, "admin_tables.html", {
         "tables": tables.list_tables(),
@@ -28,7 +29,7 @@ def admin_tables(request: Request, ctx: AdminCtx, tables: TableSvc):
     })
 
 
-@router.post("/tables")
+@router.post("/tables", dependencies=[Depends(require_permission("tables:create"))])
 def admin_table_create(request: Request, ctx: AdminCtx, tables: TableSvc, name: str = Form("")):
     path = admin_url(request, "/tables")
 
@@ -45,7 +46,7 @@ def admin_table_create(request: Request, ctx: AdminCtx, tables: TableSvc, name: 
     )
 
 
-@router.post("/tables/{table_id}/reset-orderer")
+@router.post("/tables/{table_id}/reset-orderer", dependencies=[Depends(require_permission("tables:edit"))])
 def admin_table_reset_orderer(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                               return_to: str = Form(""), generation: str | None = Form(None)):
     target = safe_return_to(request, return_to)
@@ -60,7 +61,7 @@ def admin_table_reset_orderer(request: Request, ctx: AdminCtx, table_id: int, ta
     )
 
 
-@router.post("/tables/{table_id}/close")
+@router.post("/tables/{table_id}/close", dependencies=[Depends(require_permission("tables:edit"))])
 def admin_table_close(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                       return_to: str = Form(""), generation: str | None = Form(None)):
     target = safe_return_to(request, return_to)
@@ -75,7 +76,7 @@ def admin_table_close(request: Request, ctx: AdminCtx, table_id: int, tables: Ta
     )
 
 
-@router.post("/tables/{table_id}/rotate-qr")
+@router.post("/tables/{table_id}/rotate-qr", dependencies=[Depends(require_permission("tables:edit"))])
 def admin_table_rotate_qr(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                           generation: str | None = Form(None)):
     path = admin_url(request, "/tables")
@@ -90,13 +91,16 @@ def admin_table_rotate_qr(request: Request, ctx: AdminCtx, table_id: int, tables
     )
 
 
-@router.get("/tables/{table_id}/receipt")
+@router.get("/tables/{table_id}/receipt", dependencies=[Depends(require_permission("tables:view"))])
 def admin_table_receipt(request: Request, ctx: AdminCtx, table_id: int, orders: OrderSvc):
     receipt = orders.get_table_receipt(table_id)
-    return table_receipt_pdf_response(receipt, ctx.settings, inline=True)
+    return table_receipt_pdf_response(
+        receipt, ctx.settings, inline=True,
+        timezone=request.app.state.restaurant_timezone,
+    )
 
 
-@router.get("/tables/qr")
+@router.get("/tables/qr", dependencies=[Depends(require_permission("tables:view"))])
 def admin_qr_sheet(request: Request, ctx: AdminCtx, tables: TableSvc):
     base = request.app.state.public_base_url or str(request.base_url).rstrip("/")
     cards = []

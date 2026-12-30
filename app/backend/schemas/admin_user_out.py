@@ -5,7 +5,10 @@ from .out_model import OutModel
 
 class AdminUserOut(OutModel):
     id: int
+    name: str | None = None
     username: str
+    is_super_admin: bool = False
+    role_id: int | None = None
     session_version: int
     last_login_at: int | None
 

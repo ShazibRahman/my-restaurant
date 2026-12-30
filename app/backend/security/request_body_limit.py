@@ -1,3 +1,5 @@
+from collections import deque
+
 from starlette.responses import PlainTextResponse
 
 
@@ -15,10 +17,7 @@ class RequestBodyLimitMiddleware:
         content_length = None
         for name, value in scope.get("headers", []):
             if name == b"content-length":
-                try:
-                    content_length = int(value)
-                except ValueError:
-                    content_length = None
+                content_length = int(value) if value.isdigit() else None
                 break
         if content_length is not None:
             if content_length > self.max_bytes:
@@ -47,11 +46,11 @@ class RequestBodyLimitMiddleware:
             buffered.append(message)
             if not message.get("more_body", False):
                 break
-        pending = buffered
+        pending = deque(buffered)
 
         async def replay_receive():
             if pending:
-                return pending.pop(0)
+                return pending.popleft()
             return await receive()
 
         await self.app(scope, replay_receive, send)

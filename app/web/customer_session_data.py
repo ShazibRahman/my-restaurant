@@ -8,3 +8,4 @@ class CustomerSessionData:
     sid: str
     table_id: int
     generation: int
+    qr_token: str

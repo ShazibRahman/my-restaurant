@@ -3,6 +3,7 @@
   const key = form.dataset.cartKey;
   const requestKey = form.dataset.requestKey;
   const symbol = form.dataset.currencySymbol || '';
+  const canOrder = form.dataset.canOrder !== 'false';
   const cards = Array.from(document.querySelectorAll('[data-menu-item]'));
   let cart = {};
   try { cart = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { cart = {}; }
@@ -45,7 +46,13 @@
     requestId = refreshRequestId(true);
   }
   window.addEventListener('pageshow', function (event) {
-    if (event.persisted) requestId = refreshRequestId(true);
+    if (!event.persisted) return;
+    requestId = refreshRequestId(true);
+    const placeBtn = document.getElementById('place-order-btn');
+    if (!placeBtn) return;
+    placeBtn.dataset.locked = '';
+    placeBtn.textContent = 'Place order';
+    render();
   });
 
   function save() {
@@ -65,9 +72,9 @@
       card.querySelector('[data-qty-display]').textContent = qty;
       const decBtn = card.querySelector('[data-dec]');
       const incBtn = card.querySelector('[data-inc]');
-      if (decBtn) decBtn.disabled = qty <= 0;
+      if (decBtn) decBtn.disabled = !canOrder || qty <= 0;
       if (incBtn) {
-        incBtn.disabled = qty >= 20;
+        incBtn.disabled = !canOrder || qty >= 20;
         incBtn.title = qty >= 20 ? "Maximum 20 per item" : "";
       }
       if (qty > 0) {
@@ -94,21 +101,24 @@
     document.getElementById('cart-total').textContent = formatMoney(totalCents, symbol);
     form.dataset.empty = Object.keys(cart).length ? "false" : "true";
     const btn = document.getElementById('place-order-btn');
-    if (btn && !btn.dataset.locked) btn.disabled = Object.keys(cart).length === 0;
+    if (btn && !btn.dataset.locked) btn.disabled = !canOrder || Object.keys(cart).length === 0;
   }
   cards.forEach(card => {
     card.querySelector('[data-inc]').addEventListener('click', () => {
+      if (!canOrder) return;
       const id = card.dataset.itemId;
       cart[id] = Math.min(20, (cart[id] || 0) + 1);
       save();
     });
     card.querySelector('[data-dec]').addEventListener('click', () => {
+      if (!canOrder) return;
       const id = card.dataset.itemId;
       cart[id] = Math.max(0, (cart[id] || 0) - 1);
       save();
     });
   });
   form.addEventListener('submit', function (e) {
+    if (!canOrder) { e.preventDefault(); return; }
     if (!Object.keys(cart).length) { e.preventDefault(); return; }
     const btn = document.getElementById('place-order-btn');
     if (btn && (btn.disabled || btn.dataset.locked)) { e.preventDefault(); return; }
@@ -121,7 +131,7 @@
     }
   });
   const btn = document.getElementById('place-order-btn');
-  if (btn) btn.dataset.locked = btn.disabled ? '1' : '';
+  if (btn) btn.dataset.locked = '';
 
   const ordersLinks = document.querySelectorAll('[data-orders-link]');
   const menuInfo = document.getElementById('menu-info');

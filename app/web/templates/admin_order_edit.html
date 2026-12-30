@@ -3,9 +3,8 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <p class="eyebrow">{{ order.table_name }} · Order #{{ order.id }}</p>
-    <h1>Edit items</h1>
-    <p class="sub">Change quantities or delete a line; add more items below. Prices on a placed order stay locked to what the customer agreed to.</p>
+    <h1>Edit order #{{ order.id }}</h1>
+    <p class="sub">{{ order.table_name }} · Change quantities or delete a line; add more items below. Prices on a placed order stay locked to what the customer agreed to.</p>
   </div>
   <a class="btn btn-outline" href="{{ admin_base }}/orders">← Back to orders</a>
 </div>
@@ -13,6 +12,10 @@
 {% if not order.can_edit %}
 <div class="card panel">
   <p class="muted">This order is {{ order.status }} and can no longer be edited.</p>
+</div>
+{% elif not can('orders:edit') %}
+<div class="card panel">
+  <p class="muted">You have view-only access to orders.</p>
 </div>
 {% else %}
 <form method="post" action="{{ admin_base }}/orders/{{ order.id }}/items" class="card panel">

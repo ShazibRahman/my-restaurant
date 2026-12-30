@@ -1,6 +1,9 @@
 from datetime import date, datetime, time as dtime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
+
+from ..config.timezone import DEFAULT_RESTAURANT_TIMEZONE
 
 from ..money import format_money
 from ..repositories import AnalyticsRepository, OrderRepository
@@ -14,8 +17,8 @@ PLOT_TOP = 14
 PLOT_BOTTOM = 30
 
 
-def _ts(d: date) -> int:
-    return int(datetime.combine(d, dtime.min).timestamp())
+def _ts(d: date, tz: ZoneInfo) -> int:
+    return int(datetime.combine(d, dtime.min, tzinfo=tz).timestamp())
 
 
 def _month_bounds(day: date) -> tuple[date, date]:
@@ -43,10 +46,11 @@ def _parse_month(value: str | None) -> date | None:
 
 
 class AnalyticsService:
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, *, timezone: ZoneInfo | None = None):
         self.session = session
         self.repo = AnalyticsRepository(session)
         self.orders = OrderRepository(session)
+        self.timezone = timezone or ZoneInfo(DEFAULT_RESTAURANT_TIMEZONE)
 
     def _best_sellers(self, orders, limit: int = 5) -> list[BestSellerOut]:
         totals: dict[object, dict] = {}
@@ -89,7 +93,7 @@ class AnalyticsService:
         return bars, format_money(max_value, settings.currency_symbol)
 
     def get_analytics(self, selected_date: str | None, month: str | None, settings: SettingsOut) -> AnalyticsOut:
-        today = date.today()
+        today = datetime.now(self.timezone).date()
         try:
             selected = _parse_day(selected_date) or today
             month_override = _parse_month(month)
@@ -107,7 +111,7 @@ class AnalyticsService:
         trend_start = selected - timedelta(days=13)
         range_start = min(m_start, trend_start)
         range_end = max(m_next, selected + timedelta(days=1))
-        range_ts = _ts(range_start), _ts(range_end)
+        range_ts = _ts(range_start, self.timezone), _ts(range_end, self.timezone)
         with self.session.begin():
             served = self.repo.list_served_between(*range_ts)
             open_orders = self.orders.list_active()
@@ -127,7 +131,7 @@ class AnalyticsService:
         trend_start = selected - timedelta(days=13)
 
         def served_day(order) -> date:
-            return datetime.fromtimestamp(order.updated_at).date()
+            return datetime.fromtimestamp(order.updated_at, self.timezone).date()
 
         month_orders = [o for o in served if m_start <= served_day(o) < m_next]
         day_orders = [o for o in month_orders if served_day(o) == selected]
@@ -153,7 +157,7 @@ class AnalyticsService:
         hourly_totals = [0] * 24
         hourly_counts = [0] * 24
         for order in day_orders:
-            hour = datetime.fromtimestamp(order.updated_at).hour
+            hour = datetime.fromtimestamp(order.updated_at, self.timezone).hour
             hourly_totals[hour] += order.total_cents
             hourly_counts[hour] += 1
         hourly_items = [

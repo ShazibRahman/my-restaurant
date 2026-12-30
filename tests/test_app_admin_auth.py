@@ -114,6 +114,21 @@ class AdminAuthAppTests(unittest.TestCase):
         self.assertEqual(c3.get("/admin/orders", follow_redirects=False).status_code, 303)
         self.assertEqual(c4.get("/admin/orders", follow_redirects=False).status_code, 303)
 
+    def test_logout_all_is_account_scoped_and_copy_matches(self):
+        c1 = self.client()
+        self.assertEqual(self.login(c1).status_code, 303)
+        page = c1.get("/admin/settings").text
+        self.assertIn("Sign out of this account", page)
+        self.assertIn("Other staff accounts stay signed in", page)
+        self.assertNotIn("every signed-in admin browser session", page)
+        helpers.seed_staff(self.app, "staff@example.com", ["orders:view"], role_name="Scoped")
+        staff = self.client()
+        self.assertEqual(self.login(staff, username="staff@example.com").status_code, 303)
+        self.assertEqual(staff.get("/admin/orders").status_code, 200)
+        self.assertEqual(c1.post("/admin/logout-all", follow_redirects=False).status_code, 303)
+        self.assertEqual(staff.get("/admin/orders").status_code, 200)
+        self.assertEqual(c1.get("/admin/orders", follow_redirects=False).status_code, 303)
+
     def test_logout_revokes_session_server_side(self):
         c1 = self.client()
         self.assertEqual(self.login(c1).status_code, 303)
@@ -141,6 +156,14 @@ class AdminAuthAppTests(unittest.TestCase):
         r = c1.get("/admin/orders", follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertEqual(r.headers["location"], "/admin/login")
+
+    def test_login_rejects_oversized_credentials_before_throttling_or_hashing(self):
+        c = self.client()
+        r = c.post("/admin/login", data={
+            "username": "x" * 200_000, "password": "y" * 200_000,
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(len(self.app.state.login_throttle._store), 0)
 
     def test_cross_origin_post_blocked(self):
         c = self.client()
@@ -321,6 +344,50 @@ class AdminAuthAppTests(unittest.TestCase):
             self.assertEqual(len(results[0]), 64)
             self.assertEqual(os.stat(key_path).st_mode & 0o777, 0o600)
 
+    def test_invalid_persisted_admin_path_regenerates_on_startup(self):
+        from app.backend.database import Database, immediate_begin
+        from app.backend.repositories import SettingsRepository
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "restaurant.db"
+            db = Database(db_path)
+            try:
+                db.init_schema()
+                with db.new_session() as session:
+                    with immediate_begin(session):
+                        SettingsRepository(session).set("admin_path", "/staff/../admin")
+            finally:
+                db.dispose()
+            uploads = Path(tmp) / "uploads"
+            app1 = create_app(
+                db_path=str(db_path), upload_dir=uploads, admin_password="s3cretpass",
+                admin_username="admin", secret_key=helpers.SECRET, public_base_url="",
+            )
+            try:
+                path = app1.state.admin_path
+                self.assertRegex(path, r"^/staff-[A-Za-z0-9_-]{16,}$")
+                self.assertEqual(
+                    (Path(tmp) / "admin_path.txt").read_text(encoding="utf-8").strip(), path,
+                )
+                with app1.state.database.new_session() as session:
+                    with session.begin():
+                        row = SettingsRepository(session).get("admin_path")
+                        self.assertEqual(row.value, path)
+            finally:
+                app1.state.database.dispose()
+            app2 = create_app(
+                db_path=str(db_path), upload_dir=uploads, admin_password="s3cretpass",
+                admin_username="admin", secret_key=helpers.SECRET, public_base_url="",
+            )
+            try:
+                self.assertEqual(app2.state.admin_path, path)
+                from app.backend.services import AdminPathPolicy
+                policy = AdminPathPolicy(None, uploads)
+                with self.assertRaises(ValueError):
+                    policy.resolve(env_path="/staff/../bad")
+            finally:
+                app2.state.database.dispose()
+
     def test_admin_path_policy_reserves_actual_customer_route_prefixes(self):
         from app.backend.services import AdminPathPolicy, router_prefixes
         from app.web.routes import customer_routes
@@ -329,7 +396,10 @@ class AdminAuthAppTests(unittest.TestCase):
         self.assertTrue({"t", "menu", "orders"} <= prefixes)
         with tempfile.TemporaryDirectory() as tmp:
             policy = AdminPathPolicy(None, Path(tmp) / "uploads", reserved_prefixes=prefixes)
-            for bad in ("/t/abc", "/menu/x", "/orders", "/static/panel", "/uploads/x", "/login/x"):
+            for bad in (
+                "/t/abc", "/menu/x", "/orders", "/static/panel", "/uploads/x", "/login/x",
+                "/staff/../admin", "/staff/./admin", "/robots.txt", "/sitemap.xml",
+            ):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     policy.normalize(bad)
             self.assertEqual(policy.normalize(" /custom-panel/ "), "/custom-panel")
