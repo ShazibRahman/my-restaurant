@@ -17,7 +17,8 @@ class PasswordHasher:
         return self._argon2.hash(plain)
 
     def verify(self, hashed: str, plain: str) -> bool:
-        if not isinstance(hashed, str) or not isinstance(plain, str) or not hashed or not plain:
+        if (not isinstance(hashed, str) or not isinstance(plain, str) or not hashed or not plain
+                or len(plain) > self.MAX_LENGTH):
             return False
         try:
             return self._argon2.verify(hashed, plain)

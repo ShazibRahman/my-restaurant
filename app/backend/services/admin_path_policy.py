@@ -1,5 +1,6 @@
 """Admin-path startup policy: normalize, reserve, persist, and write the note file."""
 
+import logging
 import os
 import re
 import secrets
@@ -8,8 +9,10 @@ from pathlib import Path
 from ..database import immediate_begin
 from ..repositories import SettingsRepository
 
+logger = logging.getLogger("restaurant.admin_path")
+
 _ADMIN_PATH_RE = re.compile(r"/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*")
-_BASE_RESERVED = frozenset({"static", "uploads", "login", "favicon.ico"})
+_BASE_RESERVED = frozenset({"static", "uploads", "login", "favicon.ico", "robots.txt", "sitemap.xml"})
 
 
 def router_prefixes(*routers) -> set[str]:
@@ -40,7 +43,10 @@ class AdminPathPolicy:
         path = path.rstrip("/")
         if not path or path == "/" or len(path) > 80 or not _ADMIN_PATH_RE.fullmatch(path):
             raise ValueError("Admin path must use letters, numbers, . _ ~ - and slashes only (max 80 chars).")
-        first_segment = path.strip("/").split("/")[0].lower()
+        segments = path.strip("/").split("/")
+        if any(segment in (".", "..") for segment in segments):
+            raise ValueError("Admin path must not contain dot segments.")
+        first_segment = segments[0].lower()
         if first_segment in self.reserved_prefixes:
             raise ValueError("Admin path must not collide with application routes.")
         return path
@@ -75,11 +81,14 @@ class AdminPathPolicy:
                 repo = SettingsRepository(session)
                 with immediate_begin(session):
                     row = repo.get("admin_path")
-                    path = (
-                        self.normalize(row.value) if row is not None and row.value
-                        else "/staff-" + secrets.token_urlsafe(18)
-                    )
-                    if row is None or not row.value:
+                    path = None
+                    if row is not None and row.value:
+                        try:
+                            path = self.normalize(row.value)
+                        except ValueError:
+                            logger.warning("admin_path_invalid_persisted_regenerated")
+                    if path is None:
+                        path = "/staff-" + secrets.token_urlsafe(18)
                         repo.set("admin_path", path)
             persist = False
         if persist:

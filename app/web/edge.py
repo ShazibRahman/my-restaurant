@@ -47,10 +47,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         path = request.url.path
         content_length = request.headers.get("content-length")
         if content_length is not None:
-            try:
-                too_large = int(content_length) > MAX_REQUEST_BODY_BYTES
-            except ValueError:
-                too_large = False
+            too_large = content_length.isdigit() and int(content_length) > MAX_REQUEST_BODY_BYTES
             if too_large:
                 logger.warning(
                     "%s - request_too_large method=%s path=%r content_length=%s",
@@ -131,8 +128,12 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         )
         if exc.reason == "login" and request.method in ("GET", "HEAD"):
             return RedirectResponse("/", status_code=303)
-        message = ("This table's sitting has ended — please scan the QR code on the table."
-                   if exc.reason == "ended" else "Please scan the QR code on your table to continue.")
+        if exc.reason == "ended":
+            message = "This table's sitting has ended — please scan the QR code on the table."
+        elif exc.reason == "rotated":
+            message = "This table's QR code changed — please scan the current QR code on the table."
+        else:
+            message = "Please scan the QR code on your table to continue."
         return _error_page(request, 403, message)
 
     @app.exception_handler(AdminAuthError)

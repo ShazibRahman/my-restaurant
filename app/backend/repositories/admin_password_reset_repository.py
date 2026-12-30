@@ -21,14 +21,6 @@ class AdminPasswordResetRepository:
             delete(AdminPasswordReset).where(AdminPasswordReset.admin_user_id == admin_user_id)
         )
 
-    def delete_expired_for_user(self, admin_user_id: int, now: int) -> None:
-        self.session.execute(
-            delete(AdminPasswordReset).where(
-                AdminPasswordReset.admin_user_id == admin_user_id,
-                AdminPasswordReset.expires_at <= now,
-            )
-        )
-
     def delete_by_hash(self, token_hash: str) -> int:
         result = self.session.execute(
             delete(AdminPasswordReset).where(AdminPasswordReset.token_hash == token_hash)

@@ -6,8 +6,8 @@
   <div class="flash info" id="menu-info" role="status" hidden></div>
   <header class="table-head">
     <div>
-      <p class="eyebrow">{{ table.name }}</p>
-      <h1>What shall we bring you?</h1>
+      <h1>{{ table.name }}</h1>
+      <p class="sub">What shall we bring you?</p>
     </div>
     <div class="table-head-actions">
       {% if table_has_orders %}
@@ -66,9 +66,9 @@
           <div class="dish-bottom">
             <span class="price">{{ currency_symbol }}{{ item.price_cents | money }}</span>
             <div class="stepper" aria-label="Quantity for {{ item.name }}">
-              <button type="button" data-dec aria-label="Remove one {{ item.name }}">−</button>
+              <button type="button" data-dec aria-label="Remove one {{ item.name }}"{% if not is_orderer %} disabled{% endif %}>−</button>
               <span class="count" data-qty-display>0</span>
-              <button type="button" data-inc aria-label="Add one {{ item.name }}">+</button>
+              <button type="button" data-inc aria-label="Add one {{ item.name }}"{% if not is_orderer %} disabled{% endif %}>+</button>
             </div>
           </div>
         </div>
@@ -83,17 +83,19 @@
       data-cart-key="cart:{{ table.id }}:{{ table.generation }}"
       data-request-key="order-request:{{ table.id }}:{{ table.generation }}"
       data-currency-symbol="{{ currency_symbol }}"
+      data-can-order="{{ 'true' if is_orderer else 'false' }}"
       data-empty="true">
   <input type="hidden" name="cart" id="cart-json">
   <input type="hidden" name="request_id" id="order-request-id">
   <div class="cart-bar" role="region" aria-label="Your cart">
     <div class="cart-lines" id="cart-lines"><div class="cart-empty">Your cart is empty — add something from the menu.</div></div>
+    {% if not is_orderer %}<div class="cart-viewonly" role="note">View-only — another phone is ordering at this table.</div>{% endif %}
     <div class="cart-foot">
       <div class="cart-total">
         <span>Your total</span>
         <strong id="cart-total">{{ currency_symbol }}0.00</strong>
       </div>
-      <button class="btn" type="submit" id="place-order-btn" {% if not is_orderer %}disabled title="You can only view this table's menu — another phone is ordering"{% endif %}>
+      <button class="btn" type="submit" id="place-order-btn" {% if not is_orderer %}disabled title="View-only — another phone is ordering at this table"{% endif %}>
         Place order
       </button>
     </div>

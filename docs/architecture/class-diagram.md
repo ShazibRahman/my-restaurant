@@ -82,11 +82,11 @@ classDiagram
         class TableService {
             + create_table(data) int
             + list_tables() TableOutList
-            + get_by_token(token) TableOut
-            + get_current(tid, gen) TableOut
-            + reset_orderer(tid) None
-            + close_table(tid) None
-            + rotate_qr(tid) str
+            + get_by_token(token) TableOut?
+            + get_current(tid, gen) TableOut?
+            + reset_orderer(tid, expected_generation?) None
+            + close_table(tid, expected_generation?) None
+            + rotate_qr(tid, expected_generation?) str
         }
         class OrderService {
             + place_order(tid, gen, sid, items, request_id?) int
@@ -164,7 +164,7 @@ classDiagram
             + url(filename, thumb) str
             + origins() strList
             + expected_names(referenced)$ set
-            + cleanup_orphans(referenced, grace_seconds) strList
+            + cleanup_orphans(referenced, grace_seconds?, as_of?) list_str
         }
         class StorageAdapter {
             <<Protocol>>
@@ -262,7 +262,7 @@ classDiagram
     AdminAuthService o--> PasswordHasher
     AnalyticsService o--> AnalyticsRepository
     AdminBoardService o--> OrderRepository
-    AdminBoardService o--> TableRepository
+    AdminBoardService o--> TableService
     AdminBoardService o--> SettingsRepository
     NotificationService o--> OrderRepository
     NotificationService o--> SettingsRepository
@@ -348,6 +348,7 @@ classDiagram
         + int generation
         + str session_id
         + str? request_id
+        + str? request_fingerprint
         + str status
         + int total_cents
         + int version
@@ -403,13 +404,15 @@ classDiagram
 ### Design notes
 - **Layering:** Routes → Services → Repositories → SQLAlchemy `Session` → ORM models. Repositories only query/flush (never commit); Services use `with session.begin()` for deferred reads and `with immediate_begin(session)` for writes, and return Pydantic Out DTOs — ORM objects never reach templates. The repository layer is mandatory; services do not query sessions directly.
 - **Snapshot decoupling:** `OrderItem` has no FK to `MenuItem`; `name` and `unit_price_cents` are frozen at order time so menu rename/reprice/delete never rewrites placed orders or receipts.
-- **Auth/session:** `AdminUser.session_version` + `{uid, sv}` cookie keeps exactly one active admin session across workers; `DiningTable.generation` isolates sittings; `orderer_session_id` is the random cookie `sid` of the phone allowed to order.
+- **Auth/session:** `AdminUser.session_version` + `{uid, sv}` cookie keeps admin sessions revocable; login/password change re-check password hash inside write transactions. `DiningTable.generation` isolates sittings; `orderer_session_id` is the random cookie `sid` of the phone allowed to order; customer cookie `{sid, tid, gen, qr}` is checked against current `qr_token` so QR rotation revokes old cookies without bumping sitting generation.
 - **Money:** all amounts are integer minor units (`*_cents`), displayed as major units with the configurable currency symbol.
 - **Image storage:** `ImageStore` validates/re-encodes uploads via `ImageService` and writes card + thumbnail variants through a `StorageAdapter` (`LocalDiskStorage` or `S3ImageService`); orphan cleanup reconciles referenced `MenuItem.image_file` values against both configured storage and the local upload folder.
-- **Admin path:** `AdminPathPolicy` validates and persists the random or env-configured admin URL prefix; `NotificationService` tracks unread orders from a settings read-through marker.
-- **Configuration & scheduling:** `app/backend/config/` owns shared env helpers and feature-owned startup config seams (`paths`, `secret`, `public_url`, `s3`, `admin`, `bot_blocker`, `image_cleanup`, `memcached`); scheduler, lock, email, and logging modules own their feature env. `create_app` resolves values once and stores them on `app.state`; jobs read state. `Scheduler` (`app/backend/scheduler.py`) runs `@scheduled` jobs from `app/backend/jobs.py::JOBS` and owns job-lock acquire/release. `JobLock` is an ABC with `FileJobLock` and `MemcachedJobLock` adapters selected by `app/backend/locks/factory.py`; the memcached client is a lazy singleton in `app/backend/config/memcached_client.py`.
-- **Order lifecycle:** `app/backend/models/order_status.py` owns status values, open/finished sets, editable statuses, and transitions. `table_snapshot` is pure; `current_table_out` is the lifecycle seam that resolves lazy auto-open before returning a snapshot.
-- **Web seams:** `app/web/rendering.py` owns template rendering and takes explicit settings (error pages need no database); `app/web/pdf.py` owns PDF responses; `app/web/form_action.py` owns the shared mutation pipeline with `run_action` (parse/error/log core) and `execute_action` (redirect wrapper); `app/web/dependencies.py` keeps auth, request wiring, and URL/form helpers.
+- **Admin path:** `AdminPathPolicy` validates and persists the random or env-configured admin URL prefix; invalid legacy persisted paths regenerate a random path and refresh `admin_path.txt`, while explicit/env invalid paths still raise; `NotificationService` tracks unread orders from a settings read-through marker.
+- **Configuration & scheduling:** `app/backend/config/` owns shared env helpers and feature-owned startup config seams (`paths`, `secret`, `public_url`, `s3`, `admin`, `bot_blocker`, `image_cleanup`, `timezone` (`RESTAURANT_TIMEZONE` → `app.state.restaurant_timezone`, consumed by reports/UI/PDF and scheduler cron), `memcached`, `account_tokens`); scheduler, lock, email, and logging modules own their feature env. `create_app` resolves values once and stores them on `app.state`; jobs read state. `Scheduler` (`app/backend/scheduler.py`) runs `@scheduled` jobs from `app/backend/jobs.py::JOBS` and owns job-lock acquire/release; cron `_current_now` uses the configured restaurant timezone. `JobLock` is an ABC with `FileJobLock` and `MemcachedJobLock` adapters selected by `app/backend/locks/factory.py`; the memcached client is a lazy singleton in `app/backend/config/memcached_client.py`.
+- **Order lifecycle:** `app/backend/models/order_status.py` owns status values, open/finished sets, editable statuses, and transitions. `table_snapshot` is pure; `TableService` and `AdminBoardService` use deferred snapshots unless `should_release_if_idle` requires `current_table_out` to mutate under `immediate_begin`. `request_id` replay uses `orders.request_fingerprint` so same-cart retries survive line edits while different carts/sessions conflict. `migrations.py` schema version 2 adds `idx_orders_status_updated(status, updated_at)` and version 3 adds nullable `orders.request_fingerprint`.
+- **Web seams:** `app/web/rendering.py` owns template rendering and takes explicit settings (error pages need no database); `app/web/pdf.py` owns PDF responses; `app/web/form_action.py` owns the shared mutation pipeline with `run_action` (parse/error/log core) and `execute_action` (redirect wrapper); `app/web/dependencies.py` keeps auth, request wiring, and URL/form helpers, including `require_permission`/`require_super_admin`.
+- **Staff RBAC:** one `AdminUser` table with protected `is_super_admin` flag and one optional `role_id`; `Role` + `RolePermission` store custom roles; `app/backend/security/permissions.py` owns permission IDs, display names, modules, icons, and `permission_catalog()`; `GET /admin/roles/permissions` exposes the catalog to the Super-Admin-only Roles page (`roles.js` renders the grouped accordion). `AuthorizationService` resolves live role permissions and actor scope; `RoleManagementService` and `UserManagementService` own Super-Admin/role and delegated staff lifecycle; `AuditService` writes `audit_logs` inside mutations; `AccountTokenService` owns single-use hashed activation/reset tokens (stored in `admin_password_resets` with `purpose`). Minimal versioned SQLite migrations live in `app/backend/database/migrations.py`.
+- **UI system:** `app/web/static/style.css` owns design tokens, layouts, components, and responsive rules; `admin.js` owns the collapsible grouped sidebar, mobile drawer, notifications, and shared print/background behavior; `roles.js` owns the permission accordion; customer menu/cart behavior stays in `menu.js`/`orders.js`/`confirm.js`.
 
 ## 3. Scheduling, locking, and configuration
 

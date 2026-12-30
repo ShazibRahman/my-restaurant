@@ -31,7 +31,8 @@ logger = logging.getLogger("restaurant.orders")
 @router.get("/")
 def landing(request: Request, tables: TableSvc, orders: OrderSvc):
     sess = customer_session(request)
-    if sess is not None and tables.get_current(sess.table_id, sess.generation) is not None:
+    table = tables.get_current(sess.table_id, sess.generation) if sess is not None else None
+    if table is not None and table.qr_token == sess.qr_token:
         return RedirectResponse("/menu", status_code=303)
     return render(request, "landing.html")
 
@@ -52,7 +53,7 @@ def scan_table(request: Request, token: str, tables: TableSvc, orders: OrderSvc)
     existing = customer_session(request)
     sid = existing.sid if existing is not None else secrets.token_hex(16)
     response = RedirectResponse("/menu", status_code=303)
-    CustomerSession.issue(request, response, sid, table.id, table.generation)
+    CustomerSession.issue(request, response, sid, table.id, table.generation, table.qr_token)
     return response
 
 
@@ -108,7 +109,9 @@ def my_orders(request: Request, tables: TableSvc, orders: OrderSvc, settings: Se
 def download_table_receipt(request: Request, tables: TableSvc, orders: OrderSvc, settings: SettingsSvc):
     _sess, table = require_customer(request, tables)
     receipt = orders.get_table_receipt(table.id, table.generation)
-    return table_receipt_pdf_response(receipt, settings.get_settings())
+    return table_receipt_pdf_response(
+        receipt, settings.get_settings(), timezone=request.app.state.restaurant_timezone,
+    )
 
 
 @router.get("/orders/{order_id}/receipt")
@@ -116,7 +119,9 @@ def download_receipt(request: Request, order_id: int, tables: TableSvc, orders: 
                      settings: SettingsSvc):
     _sess, table = require_customer(request, tables)
     receipt = orders.get_receipt(order_id, table_id=table.id, generation=table.generation)
-    return order_receipt_pdf_response(receipt, settings.get_settings())
+    return order_receipt_pdf_response(
+        receipt, settings.get_settings(), timezone=request.app.state.restaurant_timezone,
+    )
 
 
 @router.post("/orders/{order_id}/items")

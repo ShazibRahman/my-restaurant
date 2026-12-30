@@ -1,4 +1,79 @@
   (function () {
+    const body = document.body;
+    const sidebar = document.getElementById("admin-sidebar");
+    const collapseBtn = document.getElementById("sidebar-toggle");
+    const openBtn = document.getElementById("sidebar-open");
+    const overlay = document.getElementById("sidebar-overlay");
+    if (sidebar) {
+      try {
+        if (localStorage.getItem("adminSidebarCollapsed") === "1") body.classList.add("sidebar-collapsed");
+      } catch (e) {}
+      const syncCollapseLabel = function () {
+        if (!collapseBtn) return;
+        const collapsed = body.classList.contains("sidebar-collapsed");
+        collapseBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        collapseBtn.setAttribute("aria-label", collapsed ? "Expand navigation" : "Collapse navigation");
+        collapseBtn.title = collapsed ? "Expand navigation" : "Collapse navigation";
+      };
+      if (collapseBtn) {
+        collapseBtn.addEventListener("click", function () {
+          body.classList.toggle("sidebar-collapsed");
+          try {
+            localStorage.setItem("adminSidebarCollapsed", body.classList.contains("sidebar-collapsed") ? "1" : "0");
+          } catch (e) {}
+          syncCollapseLabel();
+        });
+      }
+      const closeMobile = function () {
+        body.classList.remove("sidebar-open");
+        if (openBtn) openBtn.setAttribute("aria-expanded", "false");
+      };
+      if (openBtn) {
+        openBtn.addEventListener("click", function () {
+          body.classList.toggle("sidebar-open");
+          openBtn.setAttribute("aria-expanded", body.classList.contains("sidebar-open") ? "true" : "false");
+        });
+      }
+      if (overlay) overlay.addEventListener("click", closeMobile);
+      document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && body.classList.contains("sidebar-open")) closeMobile();
+      });
+      sidebar.querySelectorAll(".side-nav a").forEach(function (link) {
+        link.addEventListener("click", closeMobile);
+      });
+      sidebar.querySelectorAll(".nav-section-toggle").forEach(function (toggle) {
+        toggle.addEventListener("click", function () {
+          const section = toggle.closest(".nav-section");
+          if (!section) return;
+          const collapsed = section.classList.toggle("is-collapsed");
+          toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        });
+      });
+      syncCollapseLabel();
+    }
+    document.querySelectorAll("[data-user-edit]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        const dialog = document.getElementById(button.dataset.userEdit);
+        if (!dialog) return;
+        if (typeof dialog.showModal === "function") dialog.showModal();
+        else dialog.setAttribute("open", "");
+        const firstField = dialog.querySelector('input:not([type="hidden"]), select, textarea');
+        if (firstField) firstField.focus();
+      });
+    });
+    document.querySelectorAll("[data-user-edit-close]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        const dialog = button.closest("dialog");
+        if (!dialog) return;
+        if (typeof dialog.close === "function") dialog.close();
+        else dialog.removeAttribute("open");
+      });
+    });
+    document.querySelectorAll(".user-edit-dialog").forEach(function (dialog) {
+      dialog.addEventListener("click", function (event) {
+        if (event.target === dialog && typeof dialog.close === "function") dialog.close();
+      });
+    });
     document.querySelectorAll("[data-print-page]").forEach(function (btn) {
       btn.addEventListener("click", function () { window.print(); });
     });

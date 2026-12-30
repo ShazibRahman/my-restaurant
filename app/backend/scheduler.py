@@ -82,11 +82,14 @@ def scheduled(*, cron=None, fixed_rate=None, fixed_delay=None, initial_delay=0.0
 
 
 class Scheduler:
-    def __init__(self, app, *, jobs=(), lock=None, clock=time.monotonic, now=datetime.now):
+    def __init__(self, app, *, jobs=(), lock=None, clock=time.monotonic, now=None, tz=None):
         self.app = app
         self._job_lock = lock
         self._clock = clock
-        self._now = now
+        self.tz = tz
+        self._now = now if now is not None else (
+            (lambda: datetime.now(tz)) if tz is not None else datetime.now
+        )
         self._specs = []
         for job in jobs:
             meta = getattr(job, "_scheduled_job", None)
@@ -102,6 +105,12 @@ class Scheduler:
     def threads(self):
         with self._lock:
             return list(self._threads)
+
+    def _current_now(self) -> datetime:
+        current = self._now()
+        if self.tz is not None and current.tzinfo is None:
+            return current.replace(tzinfo=self.tz)
+        return current
 
     def start(self):
         with self._lock:
@@ -138,15 +147,15 @@ class Scheduler:
 
     def _plan(self, spec):
         name = spec["name"]
-        if not spec["enabled"]:
-            logger.info("scheduled_job_disabled name=%s reason=disabled", name)
-            return None
         env_name = spec["enabled_env"]
         if env_name:
             raw = os.environ.get(env_name, "").strip().lower()
-            if raw in _DISABLED:
+            if raw in _DISABLED or (not raw and not spec["enabled"]):
                 logger.info("scheduled_job_disabled name=%s reason=%s", name, env_name)
                 return None
+        elif not spec["enabled"]:
+            logger.info("scheduled_job_disabled name=%s reason=disabled", name)
+            return None
         if spec["cron_env"] is not None:
             raw = os.environ.get(spec["cron_env"], "")
             if not raw.strip():
@@ -203,7 +212,7 @@ class Scheduler:
             if mode == "cron":
                 expression = plan[1]
                 while not self._stop.is_set():
-                    delay = seconds_until_cron(expression, self._now())
+                    delay = seconds_until_cron(expression, self._current_now())
                     logger.info(
                         "scheduled_job_waiting name=%s cron=%r next_in_seconds=%.0f",
                         name, expression, delay,

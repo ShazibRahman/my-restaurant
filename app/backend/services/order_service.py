@@ -1,3 +1,5 @@
+import hashlib
+import json
 import time
 from collections.abc import Callable
 
@@ -74,6 +76,11 @@ def _receipt_out(order: Order, table_name: str) -> ReceiptOut:
     )
 
 
+def _request_fingerprint(items: dict[int, int]) -> str:
+    payload = json.dumps(sorted(items.items()), separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(payload).hexdigest()
+
+
 class OrderService:
     def __init__(self, session: Session, *, clock: Callable[[], float] | None = None):
         self.session = session
@@ -97,6 +104,7 @@ class OrderService:
             raise DomainValidationError(str(exc)) from None
         if not is_valid_id(generation):
             raise ForbiddenError("This table's sitting has ended — please scan the QR code on the table.")
+        fingerprint = _request_fingerprint(items)
         with immediate_begin(self.session):
             table = self.tables.get_table(table_id)
             if table is None:
@@ -106,12 +114,18 @@ class OrderService:
             if request_id is not None:
                 existing = self.orders.get_by_request_id(request_id)
                 if existing is not None:
-                    existing_items = {
-                        line.item_id: line.qty for line in existing.lines if line.item_id is not None
-                    }
                     if (existing.table_id == table_id and existing.generation == generation
-                            and existing.session_id == session_id and existing_items == items):
-                        return existing.id
+                            and existing.session_id == session_id):
+                        if existing.request_fingerprint is not None:
+                            if existing.request_fingerprint == fingerprint:
+                                return existing.id
+                        else:
+                            existing_items = {
+                                line.item_id: line.qty for line in existing.lines
+                                if line.item_id is not None
+                            }
+                            if existing_items == items:
+                                return existing.id
                     raise ConflictError(
                         "This order was already submitted. Please reload the menu and try again."
                     )
@@ -133,7 +147,9 @@ class OrderService:
             ]
             order = Order(
                 table_id=table_id, generation=table.generation, session_id=session_id,
-                request_id=request_id, status=PLACED,
+                request_id=request_id,
+                request_fingerprint=fingerprint if request_id is not None else None,
+                status=PLACED,
                 total_cents=order_total_cents(lines),
                 created_at=now, updated_at=now, lines=lines,
             )
@@ -182,6 +198,7 @@ class OrderService:
                 "Only the phone that placed this order can change it. "
                 "Please ask your friend who ordered to change it, or ask at the counter to let your phone take over ordering."
             )
+        self._require_version(order, expected_version)
         block = customer_edit_block(order.status, order.created_at, self._now())
         if block == "preparing":
             raise ConflictError("This order is being prepared — " + _COUNTER_MESSAGE)
@@ -191,7 +208,6 @@ class OrderService:
             raise ConflictError(
                 "Orders can only be changed for one minute after they're placed — " + _COUNTER_MESSAGE
             )
-        self._require_version(order, expected_version)
         return order
 
     def _admin_editable_order(self, order_id: int, expected_version: int | None = None) -> Order:

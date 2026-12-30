@@ -4,12 +4,16 @@
 <div class="guest-wrap">
   <div class="card guest-card">
     <div class="brand-mark" style="margin-bottom: 18px;">M</div>
-    <p class="eyebrow">My Restaurant</p>
     <h1>Staff sign in</h1>
     <p class="muted small" style="margin-bottom: 18px;">Manage orders, the menu and table QR codes.</p>
 
     {% include "_flash.html" %}
     {% if login_error %}<div class="flash err" role="alert">{{ login_error }}</div>{% endif %}
+    {% if signed_in_as %}
+    <form method="post" action="{{ admin_base }}/logout" style="margin-bottom: 14px;">
+      <button class="btn btn-outline btn-block" type="submit">Sign out of {{ signed_in_as }}</button>
+    </form>
+    {% endif %}
 
     {% if configured %}
     <form method="post" action="{{ admin_base }}/login" style="display: grid; gap: 12px;">

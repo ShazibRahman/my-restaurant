@@ -19,21 +19,21 @@ def pdf_response(content: bytes, filename: str, *, inline: bool = False):
     )
 
 
-def order_receipt_pdf_response(receipt, settings, *, inline: bool = False):
+def order_receipt_pdf_response(receipt, settings, *, inline: bool = False, timezone=None):
     from ..backend.media import ReceiptPdfService
 
     return pdf_response(
-        ReceiptPdfService.order_pdf(receipt, settings),
+        ReceiptPdfService.order_pdf(receipt, settings, timezone=timezone),
         f"receipt-order-{receipt.order_id}.pdf",
         inline=inline,
     )
 
 
-def table_receipt_pdf_response(receipt, settings, *, inline: bool = False):
+def table_receipt_pdf_response(receipt, settings, *, inline: bool = False, timezone=None):
     from ..backend.media import ReceiptPdfService
 
     return pdf_response(
-        ReceiptPdfService.table_pdf(receipt, settings),
+        ReceiptPdfService.table_pdf(receipt, settings, timezone=timezone),
         f"table-receipt-{safe_filename_part(receipt.table_name)}-sitting-{receipt.generation}.pdf",
         inline=inline,
     )

@@ -4,11 +4,10 @@
 <div id="orders-live" data-refresh-seconds="10" data-revision="{{ live_revision }}">
 <div class="page-head">
   <div>
-    <p class="eyebrow">Live service</p>
     <h1>Orders</h1>
     <p class="sub">Updates every 10 seconds. Mark each ticket as it moves out of the kitchen.</p>
   </div>
-  <a class="btn btn-outline" href="{{ admin_base }}/tables/qr">Print QR codes</a>
+  {% if can('tables:view') %}<a class="btn btn-outline" href="{{ admin_base }}/tables/qr">Print QR codes</a>{% endif %}
 </div>
 
 <div class="table-strip">
@@ -20,6 +19,7 @@
     </div>
     <div class="bill">{{ currency_symbol }}{{ t.active_total_cents | money }}</div>
     <div class="meta">{{ t.open_order_count }} open order{{ '' if t.open_order_count == 1 else 's' }} · sitting #{{ t.generation }}</div>
+    {% if can('tables:edit') %}
     <div class="table-tile-actions">
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/reset-orderer">
         <input type="hidden" name="generation" value="{{ t.generation }}">
@@ -34,10 +34,11 @@
         <button class="btn btn-outline btn-sm" type="submit" {% if t.open_order_count > 0 %}disabled title="Not served yet: {{ t.open_order_count }} open order{{ '' if t.open_order_count == 1 else 's' }} — mark served or cancel first"{% endif %}>Close table{% if t.open_order_count > 0 %} ({{ t.open_order_count }} unserved){% endif %}</button>
       </form>
     </div>
+    {% endif %}
   </div>
   {% else %}
   <div class="card panel" style="grid-column: 1 / -1;">
-    <p class="muted">No tables yet. <a href="{{ admin_base }}/tables">Add your first table →</a></p>
+    <p class="muted">No tables yet.{% if can('tables:view') %} <a href="{{ admin_base }}/tables">{{ 'Add your first table' if can('tables:create') else 'View tables' }} →</a>{% endif %}</p>
   </div>
   {% endfor %}
 </div>
@@ -73,6 +74,7 @@
       <span class="num">{{ currency_symbol }}{{ order.total_cents | money }}</span>
     </div>
     <div class="ticket-actions">
+      {% if can('orders:edit') %}
       {% for target in order.next_statuses %}
       <form method="post" action="{{ admin_base }}/orders/{{ order.id }}/status"
             {% if target == 'cancelled' %}data-confirm="Cancel order #{{ order.id }}?" data-confirm-label="Cancel order"{% endif %}>
@@ -84,6 +86,7 @@
       </form>
       {% endfor %}
       {% if order.can_edit %}<a class="btn btn-ghost btn-sm" href="{{ admin_base }}/orders/{{ order.id }}/edit">Edit items</a>{% endif %}
+      {% endif %}
       <a class="btn btn-ghost btn-sm" href="{{ admin_base }}/orders/{{ order.id }}/receipt" target="_blank" rel="noopener">Print receipt</a>
     </div>
   </article>

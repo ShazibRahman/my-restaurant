@@ -178,11 +178,30 @@ class PasswordResetAppTests(unittest.TestCase):
         self.assertIn("If that email is registered", response.text)
         self.assertEqual(len(self.sender.sent), 1)
         with self.app.state.database.new_session() as session:
-            self.assertEqual(session.query(AdminPasswordReset).count(), 1)
+            self.assertEqual(session.query(AdminPasswordReset).count(), 0)
         self.assertEqual(
             self.app.state.reset_cooldown.remaining("testclient|owner@example.com"), 0
         )
-        self.assertEqual(client.get(f"/admin/reset-password?token={old_token}").status_code, 200)
+        self.assertEqual(client.get(f"/admin/reset-password?token={old_token}").status_code, 400)
+
+    def test_forgot_password_exception_clears_cooldown_but_none_keeps_it(self):
+        from unittest import mock
+        from app.backend.services import AccountTokenService
+
+        client = self.client()
+        with mock.patch.object(AccountTokenService, "create_super_admin_reset", side_effect=RuntimeError("db down")):
+            with self.assertRaises(RuntimeError):
+                client.post("/admin/forgot-password", data={"email": "owner@example.com"},
+                            follow_redirects=False)
+        self.assertEqual(self.app.state.reset_cooldown.remaining("testclient|owner@example.com"), 0)
+
+        with mock.patch.object(AccountTokenService, "create_super_admin_reset", return_value=None):
+            response = client.post("/admin/forgot-password", data={"email": "nobody@example.com"},
+                                   follow_redirects=False)
+        self.assertEqual(response.status_code, 200)
+        self.assertGreater(
+            self.app.state.reset_cooldown.remaining("testclient|nobody@example.com"), 0
+        )
 
     def test_password_reset_flow_logs_events_without_token(self):
         client = self.client()
@@ -280,7 +299,7 @@ class PasswordResetAppTests(unittest.TestCase):
         self.assertEqual(fourth.status_code, 200)
         self.assertEqual(len(self.sender.sent), 2)
         with self.app.state.database.new_session() as session:
-            self.assertEqual(session.query(AdminPasswordReset).count(), 2)
+            self.assertEqual(session.query(AdminPasswordReset).count(), 1)
 
     def test_tampered_and_expired_tokens_rejected(self):
         client = self.client()
@@ -307,10 +326,10 @@ class PasswordResetAppTests(unittest.TestCase):
                 self.assertNotIn("/admin/forgot-password", login_page)
                 self.assertEqual(client.get("/admin/forgot-password").status_code, 404)
                 self.assertEqual(client.post("/admin/forgot-password", data={"email": "owner@example.com"}).status_code, 404)
-                self.assertEqual(client.get("/admin/reset-password?token=x").status_code, 404)
+                self.assertEqual(client.get("/admin/reset-password?token=x").status_code, 400)
                 self.assertEqual(client.post("/admin/reset-password", data={
                     "token": "x", "new_password": "newpass123", "confirm_password": "newpass123",
-                }).status_code, 404)
+                }).status_code, 400)
                 with app.state.database.new_session() as session:
                     self.assertEqual(session.query(AdminPasswordReset).count(), 0)
             finally:

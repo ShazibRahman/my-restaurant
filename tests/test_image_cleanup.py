@@ -187,6 +187,38 @@ class ImageCleanupTests(unittest.TestCase):
             finally:
                 app.state.database.dispose()
 
+    def test_cleanup_unset_flag_is_disabled_without_cron(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _ = helpers.make_app(tmp)
+            try:
+                with mock.patch.dict("os.environ", {}, clear=True):
+                    app.state.scheduler.start()
+                    self.assertEqual(app.state.scheduler.threads, [])
+                    app.state.scheduler.stop()
+            finally:
+                app.state.database.dispose()
+
+    def test_cleanup_does_not_delete_file_added_after_job_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _ = helpers.make_app(tmp)
+            try:
+                app.state.image_cleanup_grace_seconds = 0
+                uploads = app.state.upload_dir
+                late_name = "e" * 32 + ".jpg"
+                from app.backend.repositories import MenuRepository
+                real_list = MenuRepository.list_image_files
+
+                def list_and_upload(self):
+                    result = real_list(self)
+                    (uploads / late_name).write_bytes(b"new photo")
+                    return result
+
+                with mock.patch.object(MenuRepository, "list_image_files", list_and_upload):
+                    cleanup_orphan_images(app)
+                self.assertTrue((uploads / late_name).exists())
+            finally:
+                app.state.database.dispose()
+
     def test_image_cleanup_is_registered_scheduled_job(self):
         self.assertIn(cleanup_orphan_images, JOBS)
         spec = cleanup_orphan_images._scheduled_job
@@ -194,6 +226,15 @@ class ImageCleanupTests(unittest.TestCase):
         self.assertIsNone(spec["cron"])
         self.assertEqual(spec["cron_env"], "IMAGE_CLEANUP_CRON")
         self.assertEqual(spec["enabled_env"], "IMAGE_CLEANUP_ENABLED")
+
+    def test_scheduler_uses_restaurant_timezone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"RESTAURANT_TIMEZONE": "America/New_York"}):
+                app, _ = helpers.make_app(tmp)
+            try:
+                self.assertEqual(str(app.state.scheduler.tz), "America/New_York")
+            finally:
+                app.state.database.dispose()
 
     def test_scheduler_disabled_skips_image_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
