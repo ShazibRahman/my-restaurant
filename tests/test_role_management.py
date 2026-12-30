@@ -96,6 +96,58 @@ class RoleRoutesTests(unittest.TestCase):
         self.app.state.database.dispose()
         self.tmp.cleanup()
 
+    def test_roles_page_has_compact_rows_and_shared_dialog(self):
+        created = self.client.post("/admin/roles", data={
+            "name": "Floor", "description": "Takes orders",
+            "permissions": ["orders:view", "menu:view"],
+        }, follow_redirects=False)
+        self.assertEqual(created.status_code, 303)
+        from app.backend.repositories import RoleRepository
+        with self.app.state.database.new_session() as session:
+            with session.begin():
+                role_id = RoleRepository(session).get_by_name("Floor").id
+        page = self.client.get("/admin/roles").text
+        self.assertIn('data-role-create', page)
+        self.assertIn('id="role-dialog"', page)
+        self.assertIn(f'data-role-action="/admin/roles/{role_id}/update"', page)
+        self.assertIn('data-role-name="Floor"', page)
+        self.assertIn('data-role-description="Takes orders"', page)
+        self.assertIn('data-role-permissions="menu:view orders:view"', page)
+        self.assertIn('data-role-form', page)
+        self.assertIn('data-permissions-url="/admin/roles/permissions"', page)
+        self.assertIn("2 permissions", page)
+        self.assertIn("0 users", page)
+        self.assertIn('data-confirm="Delete role Floor?"', page)
+        self.assertNotIn('class="role-card"', page)
+        self.assertNotIn('class="role-create-card"', page)
+
+        helpers.seed_staff(self.app, "floor@example.com", ["orders:view"], role_name="Floor")
+        assigned_page = self.client.get("/admin/roles").text
+        self.assertNotIn(f'action="/admin/roles/{role_id}/delete"', assigned_page)
+        self.assertIn("Assigned to 1 user", assigned_page)
+        self.assertIn('aria-label="Cannot delete Floor — assigned to 1 user"', assigned_page)
+
+    def test_roles_js_uses_shared_dialog_and_compact_permission_builder(self):
+        from tests.test_app import STATIC_DIR
+
+        js = (STATIC_DIR / "roles.js").read_text()
+        for snippet in (
+            "data-role-create",
+            "data-role-edit",
+            "data-role-dialog-close",
+            "showModal",
+            "form.action =",
+            "setOpen(false)",
+            "permission-grid",
+            "data-permission-summary",
+        ):
+            self.assertIn(snippet, js)
+        css = (STATIC_DIR / "style.css").read_text()
+        self.assertIn(
+            ".role-dialog .role-form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0; }",
+            css,
+        )
+
     def test_permissions_catalog_api_is_super_admin_only(self):
         response = self.client.get("/admin/roles/permissions")
         self.assertEqual(response.status_code, 200)

@@ -1,6 +1,15 @@
 (function () {
-  const forms = Array.from(document.querySelectorAll("[data-role-form]"));
-  if (!forms.length) return;
+  const dialog = document.getElementById("role-dialog");
+  const form = document.getElementById("role-dialog-form");
+  if (!dialog || !form) return;
+  const builder = form.querySelector("[data-permission-builder]");
+  const title = document.getElementById("role-dialog-title");
+  const subtitle = document.getElementById("role-dialog-subtitle");
+  const saveButton = document.getElementById("role-dialog-save");
+  const nameInput = document.getElementById("role-dialog-name");
+  const descriptionInput = document.getElementById("role-dialog-description");
+  const summary = form.querySelector("[data-permission-summary]");
+  if (!builder || !title || !subtitle || !saveButton || !nameInput || !descriptionInput || !summary) return;
 
   const ICONS = {
     orders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z"/><path d="M9 8h6M9 12h6"/></svg>',
@@ -12,6 +21,16 @@
     default: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 1.5"/></svg>',
   };
   const CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+  let catalogPromise = null;
+  let openSequence = 0;
+
+  function updateBuilderSummary() {
+    const inputs = Array.from(builder.querySelectorAll('input[name="permissions"]'));
+    const checked = inputs.filter(function (input) { return input.checked; }).length;
+    summary.textContent = inputs.length
+      ? checked + " of " + inputs.length + " permissions selected"
+      : "";
+  }
 
   function buildModule(module, selected) {
     const section = document.createElement("section");
@@ -65,6 +84,8 @@
     body.className = "permission-module-body";
     const inner = document.createElement("div");
     inner.className = "permission-module-inner";
+    const grid = document.createElement("div");
+    grid.className = "permission-grid";
 
     const inputs = [];
     let viewInput = null;
@@ -80,11 +101,11 @@
       text.textContent = permission.name;
       label.appendChild(input);
       label.appendChild(text);
-      inner.appendChild(label);
+      grid.appendChild(label);
       inputs.push(input);
       if (permission.id === module.id + ":view") viewInput = input;
     });
-
+    inner.appendChild(grid);
     body.appendChild(inner);
     section.appendChild(head);
     section.appendChild(body);
@@ -95,6 +116,7 @@
       selectAll.checked = checked.length === inputs.length && inputs.length > 0;
       selectAll.indeterminate = checked.length > 0 && checked.length < inputs.length;
       section.classList.toggle("has-selection", checked.length > 0);
+      updateBuilderSummary();
       return checked.length;
     }
 
@@ -128,12 +150,12 @@
       });
     });
 
-    const selectedCount = updateState();
-    setOpen(selectedCount > 0);
+    updateState();
+    // Keep the modal minimal: selected modules start collapsed; expand only what you edit.
+    setOpen(false);
     return section;
   }
 
-  let catalogPromise = null;
   function loadCatalog(url) {
     if (!catalogPromise) {
       catalogPromise = fetch(url, {
@@ -149,13 +171,33 @@
     return catalogPromise;
   }
 
-  function initForm(form) {
-    const builder = form.querySelector("[data-permission-builder]");
-    if (!builder) return;
+  function closeDialog() {
+    if (typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+  }
+
+  function openRoleDialog(creating, button) {
+    const sequence = ++openSequence;
+    form.action = creating ? form.dataset.createAction : button.dataset.roleAction;
+    title.textContent = creating ? "Create role" : "Edit role";
+    subtitle.textContent = creating
+      ? "Name the role and choose what staff can do."
+      : "Update this role's name and permissions.";
+    saveButton.textContent = creating ? "Create role" : "Save role";
+    nameInput.value = creating ? "" : (button.dataset.roleName || "");
+    descriptionInput.value = creating ? "" : (button.dataset.roleDescription || "");
     const selected = new Set(
-      (form.dataset.selectedPermissions || "").split(/\s+/).filter(Boolean)
+      (creating ? "" : (button.dataset.rolePermissions || "")).split(/\s+/).filter(Boolean)
     );
+    builder.classList.remove("permission-builder-error");
+    builder.textContent = "";
+    const loading = document.createElement("div");
+    loading.className = "permission-builder-loading";
+    loading.textContent = "Loading permissions…";
+    builder.appendChild(loading);
+    summary.textContent = "";
     loadCatalog(form.dataset.permissionsUrl).then(function (modules) {
+      if (sequence !== openSequence) return;
       builder.textContent = "";
       const list = document.createElement("div");
       list.className = "permission-accordion";
@@ -163,11 +205,27 @@
         list.appendChild(buildModule(module, selected));
       });
       builder.appendChild(list);
+      updateBuilderSummary();
     }).catch(function () {
+      if (sequence !== openSequence) return;
       builder.textContent = "Could not load permissions. Refresh and try again.";
       builder.classList.add("permission-builder-error");
     });
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    nameInput.focus();
   }
 
-  forms.forEach(initForm);
+  document.querySelectorAll("[data-role-create]").forEach(function (button) {
+    button.addEventListener("click", function () { openRoleDialog(true, button); });
+  });
+  document.querySelectorAll("[data-role-edit]").forEach(function (button) {
+    button.addEventListener("click", function () { openRoleDialog(false, button); });
+  });
+  dialog.querySelectorAll("[data-role-dialog-close]").forEach(function (button) {
+    button.addEventListener("click", closeDialog);
+  });
+  dialog.addEventListener("click", function (event) {
+    if (event.target === dialog) closeDialog();
+  });
 })();

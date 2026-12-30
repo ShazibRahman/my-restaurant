@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -183,6 +184,15 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
             request.method, request.url.path, str(exc) or "Invalid input.",
         )
         return _error_page(request, 400, str(exc) or "Invalid input.")
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_handler(request: Request, exc: RequestValidationError):
+        logger.info(
+            "%s - request_invalid method=%s path=%r",
+            request.client.host if request.client else "unknown",
+            request.method, request.url.path,
+        )
+        return _error_page(request, 422, "Invalid request. Check the details and try again.")
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):

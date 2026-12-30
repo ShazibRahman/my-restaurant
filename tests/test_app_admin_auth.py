@@ -66,6 +66,17 @@ class AdminAuthAppTests(unittest.TestCase):
         self.assertIn('value="admin"', r.text)
         self.assertIn('aria-invalid="true"', r.text)
 
+    def test_invalid_path_id_returns_styled_error_page_without_echo(self):
+        c = self.client()
+        self.assertEqual(self.login(c).status_code, 303)
+        r = c.get("/admin/orders/1%20OR%201=1/edit")
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(r.headers["content-type"].split(";")[0], "text/html")
+        self.assertIn("We couldn't do that", r.text)
+        self.assertIn("Invalid request", r.text)
+        self.assertNotIn("int_parsing", r.text)
+        self.assertNotIn("1 OR 1=1", r.text)
+
     def test_login_throttle_locks_account(self):
         c = self.client()
         for i in range(5):

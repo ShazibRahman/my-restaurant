@@ -6,67 +6,100 @@
     <h1>Roles</h1>
     <p class="muted">Only the Super Admin can create, edit, or delete roles and permissions.</p>
   </div>
+  <button class="btn" type="button" data-role-create>New role</button>
 </div>
 
-<section class="card panel role-create-card">
-  <h2>Create role</h2>
-  <form method="post" action="{{ admin_base }}/roles" class="role-form" data-role-form
-        data-permissions-url="{{ admin_base }}/roles/permissions" data-selected-permissions="">
-    <div class="role-basics">
-      <div class="field">
-        <label for="create-role-name">Role name</label>
-        <input class="input" id="create-role-name" name="name" maxlength="80" required>
-      </div>
-      <div class="field">
-        <label for="create-role-description">Description</label>
-        <input class="input" id="create-role-description" name="description" maxlength="255">
-      </div>
-    </div>
-    <div class="permission-builder" data-permission-builder>
-      <div class="permission-builder-loading">Loading permissions…</div>
-    </div>
-    <div class="role-form-actions">
-      <button class="btn" type="submit">Create role</button>
-    </div>
-  </form>
-</section>
-
-{% for role in roles %}
-<section class="card panel role-card">
-  <h2>{{ role.name }} <span class="muted">· {{ role.assigned_users }} assigned</span></h2>
-  <form method="post" action="{{ admin_base }}/roles/{{ role.id }}/update" class="role-form" data-role-form
-        data-permissions-url="{{ admin_base }}/roles/permissions"
-        data-selected-permissions="{{ role.permissions | join(' ') }}">
-    <div class="role-basics">
-      <div class="field">
-        <label for="role-{{ role.id }}-name">Role name</label>
-        <input class="input" id="role-{{ role.id }}-name" name="name" maxlength="80" value="{{ role.name }}" required>
-      </div>
-      <div class="field">
-        <label for="role-{{ role.id }}-description">Description</label>
-        <input class="input" id="role-{{ role.id }}-description" name="description" maxlength="255" value="{{ role.description }}">
-      </div>
-    </div>
-    <div class="permission-builder" data-permission-builder>
-      <div class="permission-builder-loading">Loading permissions…</div>
-    </div>
-    <div class="role-form-actions">
-      <button class="btn" type="submit">Save role</button>
-    </div>
-  </form>
-  <div class="role-card-actions">
-  {% if role.assigned_users == 0 %}
-  <form method="post" action="{{ admin_base }}/roles/{{ role.id }}/delete" data-confirm="Delete role {{ role.name }}?">
-    <button class="btn btn-danger btn-sm" type="submit">Delete role</button>
-  </form>
-  {% else %}
-  <p class="small muted">Assigned to {{ role.assigned_users }} user{{ '' if role.assigned_users == 1 else 's' }} — reassign them before deleting.</p>
-  {% endif %}
+<div class="card role-table-card">
+  <div class="role-table-head" aria-hidden="true">
+    <span>Role</span>
+    <span>Permissions</span>
+    <span>Assigned</span>
+    <span>Actions</span>
   </div>
-</section>
-{% else %}
-<p class="muted">No roles yet.</p>
-{% endfor %}
+  <div class="role-table-body">
+  {% for role in roles %}
+  <div class="role-row">
+    <div class="role-identity">
+      <span class="role-row-avatar" aria-hidden="true">{{ role.name[:1]|upper }}</span>
+      <span class="role-identity-text">
+        <strong title="{{ role.description }}">{{ role.name }}</strong>
+      </span>
+    </div>
+    <div class="role-meta role-permissions">{{ role.permissions | length }} permission{{ '' if role.permissions | length == 1 else 's' }}</div>
+    <div class="role-meta role-assigned">{{ role.assigned_users }} user{{ '' if role.assigned_users == 1 else 's' }}</div>
+    <div class="role-row-actions">
+      <button class="icon-btn" type="button" data-role-edit="{{ role.id }}"
+              data-role-name="{{ role.name }}"
+              data-role-description="{{ role.description }}"
+              data-role-permissions="{{ role.permissions | join(' ') }}"
+              data-role-action="{{ admin_base }}/roles/{{ role.id }}/update"
+              aria-label="Edit {{ role.name }}" title="Edit role">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L8 18l-4 1 1-4 11.5-11.5z"/></svg>
+      </button>
+      {% if role.assigned_users == 0 %}
+      <form method="post" action="{{ admin_base }}/roles/{{ role.id }}/delete" data-confirm="Delete role {{ role.name }}?" data-confirm-label="Delete role" class="inline-form">
+        <button class="icon-btn icon-btn-danger" type="submit" aria-label="Delete {{ role.name }}" title="Delete role">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+        </button>
+      </form>
+      {% else %}
+      <button class="icon-btn icon-btn-danger" type="button" disabled
+              title="Assigned to {{ role.assigned_users }} user{{ '' if role.assigned_users == 1 else 's' }} — reassign before deleting"
+              aria-label="Cannot delete {{ role.name }} — assigned to {{ role.assigned_users }} user{{ '' if role.assigned_users == 1 else 's' }}">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+      </button>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="empty-state">No roles yet.</div>
+  {% endfor %}
+  </div>
+</div>
+
+<dialog class="user-edit-dialog role-dialog" id="role-dialog" aria-labelledby="role-dialog-title">
+  <div class="role-dialog-card">
+    <div class="role-dialog-head">
+      <div>
+        <h2 id="role-dialog-title">Create role</h2>
+        <p class="small muted" id="role-dialog-subtitle">Name the role and choose what staff can do.</p>
+      </div>
+      <button class="icon-btn" type="button" data-role-dialog-close aria-label="Close role dialog" title="Close">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form id="role-dialog-form" method="post" action="{{ admin_base }}/roles" class="role-form" data-role-form
+          data-create-action="{{ admin_base }}/roles"
+          data-permissions-url="{{ admin_base }}/roles/permissions">
+      <div class="role-dialog-body">
+        <div class="role-basics">
+          <div class="field">
+            <label for="role-dialog-name">Role name</label>
+            <input class="input" id="role-dialog-name" name="name" maxlength="80" required>
+          </div>
+          <div class="field">
+            <label for="role-dialog-description">Description</label>
+            <input class="input" id="role-dialog-description" name="description" maxlength="255">
+          </div>
+        </div>
+        <div class="permission-picker">
+          <div class="permission-builder-head">
+            <strong>Permissions</strong>
+            <span class="permission-summary" data-permission-summary></span>
+          </div>
+          <div class="permission-builder" data-permission-builder>
+            <div class="permission-builder-loading">Loading permissions…</div>
+          </div>
+        </div>
+        <p class="permission-hint">Selecting an action automatically includes its View permission. Clear a module's View permission to clear the module.</p>
+      </div>
+      <div class="role-dialog-actions">
+        <button class="btn btn-outline" type="button" data-role-dialog-close>Cancel</button>
+        <button class="btn" type="submit" id="role-dialog-save">Create role</button>
+      </div>
+    </form>
+  </div>
+</dialog>
 {% endblock %}
 {% block scripts %}
 <script src="/static/roles.js"></script>

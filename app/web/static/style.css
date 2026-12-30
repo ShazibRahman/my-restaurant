@@ -433,34 +433,62 @@ details[open] > .panel-summary::after { content: "−"; }
 .role-form { display: flex; flex-direction: column; gap: 16px; }
 .role-basics { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
 .role-form-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.permission-picker { border: 1px solid var(--line); border-radius: 13px; background: var(--surface); overflow: hidden; }
+.permission-builder-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; background: var(--surface-soft); border-bottom: 1px solid var(--line); }
+.permission-builder-head strong { font-size: 12.5px; }
+.permission-summary { color: var(--ink-soft); font-size: 11.5px; font-weight: 600; }
 .permission-builder { min-height: 48px; }
-.permission-builder-loading { padding: 14px; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--ink-soft); font-size: 13px; background: var(--surface-soft); }
-.permission-builder-error { padding: 12px 14px; border-radius: 10px; background: var(--red-wash); color: #7c1d17; border: 1px solid #efc5c1; font-size: 13px; }
-.permission-accordion { display: flex; flex-direction: column; gap: 8px; }
-.permission-module { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; transition: border-color var(--transition), box-shadow var(--transition); }
-.permission-module.has-selection { border-color: #dfb8a6; box-shadow: 0 0 0 1px rgba(180, 67, 30, .05); }
-.permission-module-head { display: flex; align-items: center; gap: 4px; padding: 0 8px 0 0; }
-.permission-module-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 8px 10px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 650; text-align: left; cursor: pointer; border-radius: 10px; }
+.permission-builder-loading { padding: 14px; color: var(--ink-soft); font-size: 13px; background: var(--surface-soft); }
+.permission-builder-error { padding: 12px 14px; background: var(--red-wash); color: #7c1d17; font-size: 13px; }
+.permission-accordion { display: flex; flex-direction: column; }
+.permission-module { border-bottom: 1px solid var(--line); background: transparent; overflow: hidden; }
+.permission-module:last-child { border-bottom: 0; }
+.permission-module.has-selection { background: #fffdfa; }
+.permission-module-head { display: flex; align-items: center; gap: 4px; padding: 0 8px 0 0; min-height: 46px; }
+.permission-module-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 10px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; font-weight: 650; text-align: left; cursor: pointer; border-radius: 10px; }
 .permission-module-toggle:hover { background: var(--surface-soft); }
-.permission-module-icon { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-wash); color: var(--accent-dark); }
-.permission-module-icon svg { width: 17px; height: 17px; }
+.permission-module-icon { width: 26px; height: 26px; flex: 0 0 26px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-wash); color: var(--accent-dark); }
+.permission-module-icon svg { width: 16px; height: 16px; }
 .permission-module-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .permission-count { margin-left: auto; color: var(--ink-soft); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .permission-chevron { width: 17px; height: 17px; flex: 0 0 17px; display: grid; place-items: center; color: var(--ink-soft); transition: transform var(--transition); }
-.permission-chevron svg { width: 16px; height: 16px; }
+.permission-chevron svg { width: 15px; height: 15px; }
 .permission-module.is-open .permission-chevron { transform: rotate(180deg); }
-.permission-select-all { display: inline-flex; align-items: center; gap: 5px; padding: 6px 8px; border-radius: 8px; font-size: 11.5px; font-weight: 600; color: var(--ink-soft); cursor: pointer; user-select: none; }
+.permission-select-all { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 8px; border-radius: 8px; font-size: 11.5px; font-weight: 600; color: var(--ink-soft); cursor: pointer; user-select: none; }
 .permission-select-all:hover { background: var(--surface-soft); color: var(--ink); }
 .permission-select-all input { width: 17px; height: 17px; accent-color: var(--accent); }
 .permission-module-body { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 180ms var(--ease), visibility 180ms; }
 .permission-module.is-open .permission-module-body { grid-template-rows: 1fr; visibility: visible; }
 .permission-module-inner { overflow: hidden; min-height: 0; margin: 0 12px; border-top: 1px solid transparent; transition: padding 180ms var(--ease), border-color 180ms; }
 .permission-module.is-open .permission-module-inner { border-top-color: var(--line); padding: 8px 0 10px; }
-.permission-option { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 6px 9px; border-radius: 8px; cursor: pointer; font-size: 13px; color: var(--ink); transition: background var(--transition); }
+.permission-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; }
+.permission-option { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 10px; border-radius: 9px; cursor: pointer; font-size: 13px; color: var(--ink); border: 1px solid transparent; transition: background var(--transition), border-color var(--transition), color var(--transition); }
 .permission-option:hover { background: var(--surface-soft); }
-.permission-option:has(input:checked) { color: var(--accent-dark); background: var(--accent-wash); }
+.permission-option:has(input:checked) { color: var(--accent-dark); background: var(--accent-wash); border-color: #f0d4c2; }
 .permission-option input { width: 18px; height: 18px; flex: 0 0 18px; accent-color: var(--accent); }
+.permission-hint { margin-top: 8px; color: var(--ink-soft); font-size: 11.5px; }
 .role-card-actions { margin-top: 12px; }
+.role-table-card { overflow: hidden; }
+.role-table-head { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(120px, .8fr) 104px minmax(92px, auto); gap: 12px; padding: 11px 18px; border-bottom: 1px solid var(--line); background: var(--surface-soft); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-faint); }
+.role-table-body { display: flex; flex-direction: column; }
+.role-row { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(120px, .8fr) 104px minmax(92px, auto); gap: 12px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--line); transition: background var(--transition); }
+.role-row:last-child { border-bottom: 0; }
+.role-row:hover { background: var(--surface-soft); }
+.role-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.role-row-avatar { width: 32px; height: 32px; flex: 0 0 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-wash); color: var(--accent-dark); font-family: var(--font-display); font-size: 15px; font-weight: 700; }
+.role-identity-text { display: flex; flex-direction: column; min-width: 0; }
+.role-identity-text strong { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.role-meta { font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
+.role-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.user-edit-dialog.role-dialog { width: min(760px, calc(100vw - 28px)); max-height: min(90vh, 820px); overflow: hidden; }
+.role-dialog-card { display: flex; flex-direction: column; max-height: min(90vh, 820px); }
+.role-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 22px 24px 14px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+.role-dialog-head h2 { font-size: 20px; }
+.role-dialog-head p { margin-top: 3px; }
+.role-dialog .role-form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0; }
+.role-dialog-body { padding: 16px 24px; overflow-y: auto; flex: 1 1 auto; }
+.role-dialog-body .role-basics { margin-bottom: 14px; }
+.role-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line); background: var(--surface-soft); flex: 0 0 auto; }
 .user-table-card { overflow: hidden; }
 .user-create-details { border-bottom: 1px solid var(--line); background: var(--surface-soft); }
 .user-create-summary { list-style: none; min-height: 56px; padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; cursor: pointer; user-select: none; }
@@ -711,6 +739,18 @@ details[open] > .panel-summary::after { content: "−"; }
   .role-basics { grid-template-columns: 1fr; }
   .permission-module-head { flex-wrap: wrap; padding-right: 4px; }
   .permission-module-toggle { min-height: 48px; }
+  .permission-grid { grid-template-columns: 1fr; }
+  .role-table-head { display: none; }
+  .role-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; padding: 13px 14px; }
+  .role-identity { grid-column: 1 / 2; }
+  .role-permissions { grid-column: 2; grid-row: 1; text-align: right; }
+  .role-assigned { grid-column: 1; }
+  .role-row-actions { grid-column: 2; grid-row: 2; }
+  .role-dialog { max-height: 92vh; }
+  .role-dialog-card { max-height: 92vh; }
+  .role-dialog-head, .role-dialog-body, .role-dialog-actions { padding-left: 16px; padding-right: 16px; }
+  .role-dialog-actions { flex-direction: column; }
+  .role-dialog-actions .btn { width: 100%; }
   .table-row { grid-template-columns: 1fr; }
   .table-actions { justify-content: flex-start; }
   .recent-row { grid-template-columns: 54px minmax(0, 1fr) auto; }
@@ -730,6 +770,7 @@ details[open] > .panel-summary::after { content: "−"; }
   .user-row-actions { grid-column: 1 / 3; justify-content: flex-end; }
   .user-row:has(.protected-badge) .user-row-actions { grid-column: 3; grid-row: 2; }
   .icon-btn { width: 44px; height: 44px; }
+  .role-dialog { width: calc(100vw - 16px); }
   .status-switch { min-height: 44px; padding: 8px 8px; }
   .permission-option, .permission-select-all { min-height: 44px; }
   .user-edit-card { padding: 18px; }
