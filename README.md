@@ -35,7 +35,7 @@ Optional settings include `FORWARDED_ALLOW_IPS`, `ADMIN_PATH`, `ADMIN_RESET_PASS
 
 ## Production service
 
-The service wrapper runs detached Uvicorn workers with `.env` loaded. `UVICORN_WORKERS` defaults to `1`; values above `1` are refused unless `RATE_LIMIT_BACKEND=redis`. Restart after changing code or `.env`.
+The service wrapper runs detached Uvicorn workers with `.env` loaded and runs `uv sync --frozen` before starting; `uv` must be on `PATH`. `UVICORN_WORKERS` defaults to `1`; values above `1` are refused unless `RATE_LIMIT_BACKEND=redis`. Restart after changing code or `.env`.
 
 ```bash
 ./scripts/service.sh restart   # or start | status | stop

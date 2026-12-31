@@ -115,6 +115,99 @@ class ServiceScriptTests(unittest.TestCase):
             self.assertNotEqual(start_result.returncode, 0)
             self.assertIn("Invalid UVICORN_WORKERS", start_result.stderr)
 
+    def test_start_runs_frozen_uv_sync_but_status_and_stop_do_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_root = Path(tmp)
+            scripts = temp_root / "scripts"
+            scripts.mkdir()
+            script = scripts / "service.sh"
+            script.write_text((ROOT / "scripts/service.sh").read_text(encoding="utf-8"), encoding="utf-8")
+            (temp_root / "pyproject.toml").write_text("[project]\nname = \"fake\"\n", encoding="utf-8")
+            (temp_root / "uv.lock").write_text("", encoding="utf-8")
+            fake_bin = temp_root / "bin"
+            fake_bin.mkdir()
+            log = temp_root / "uv.log"
+            fake_uv = fake_bin / "uv"
+            fake_uv.write_text(
+                "#!/bin/sh\n"
+                f"printf '%s\\n' \"$*\" >> \"{log}\"\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_uv.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+                "UVICORN_WORKERS": "0",
+                "RATE_LIMIT_BACKEND": "memory",
+            }
+            for action in ("status", "stop"):
+                subprocess.run(
+                    ["bash", str(script), action],
+                    capture_output=True, text=True, env=env, timeout=10,
+                )
+            self.assertFalse(log.exists())
+            start_result = subprocess.run(
+                ["bash", str(script), "start"],
+                capture_output=True, text=True, env=env, timeout=10,
+            )
+            self.assertNotEqual(start_result.returncode, 0)
+            self.assertIn("Invalid UVICORN_WORKERS", start_result.stderr)
+            self.assertIn("sync --frozen", log.read_text(encoding="utf-8"))
+
+    def test_first_run_recomputes_proxy_ips_after_fake_uv_sync_creates_venv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_root = Path(tmp)
+            scripts = temp_root / "scripts"
+            scripts.mkdir()
+            script = scripts / "service.sh"
+            script.write_text((ROOT / "scripts/service.sh").read_text(encoding="utf-8"), encoding="utf-8")
+            (temp_root / "pyproject.toml").write_text("[project]\nname = \"fake\"\n", encoding="utf-8")
+            (temp_root / "uv.lock").write_text("", encoding="utf-8")
+            (temp_root / ".env").write_text(
+                "FORWARDED_ALLOW_IPS=10.9.8.7\nUVICORN_WORKERS=0\nRATE_LIMIT_BACKEND=memory\n",
+                encoding="utf-8",
+            )
+            fake_bin = temp_root / "bin"
+            fake_bin.mkdir()
+            fake_uv = fake_bin / "uv"
+            fake_uv.write_text(
+                "#!/bin/sh\n"
+                "mkdir -p .venv/bin\n"
+                "cat > .venv/bin/python <<'PYEOF'\n"
+                "#!/bin/sh\n"
+                "cat >/dev/null\n"
+                "case \"$3\" in\n"
+                "  UVICORN_WORKERS) echo 0 ;;\n"
+                "  RATE_LIMIT_BACKEND) echo memory ;;\n"
+                "  *) echo 10.9.8.7 ;;\n"
+                "esac\n"
+                "PYEOF\n"
+                "chmod +x .venv/bin/python\n",
+                encoding="utf-8",
+            )
+            fake_uv.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+                "FORWARDED_ALLOW_IPS": "",
+                "UVICORN_WORKERS": "",
+                "RATE_LIMIT_BACKEND": "",
+            }
+            env.pop("FORWARDED_ALLOW_IPS", None)
+            env.pop("UVICORN_WORKERS", None)
+            env.pop("RATE_LIMIT_BACKEND", None)
+            result = subprocess.run(
+                [
+                    "bash", "-c",
+                    f'source "{script}"; rc=0; start || rc=$?; '
+                    'printf "PROXY_IPS=%s rc=%s\\n" "$PROXY_IPS" "$rc"',
+                ],
+                capture_output=True, text=True, env=env, timeout=10,
+            )
+            self.assertIn("PROXY_IPS=10.9.8.7", result.stdout)
+            self.assertIn("rc=1", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
