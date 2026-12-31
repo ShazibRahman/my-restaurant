@@ -76,6 +76,7 @@ def forgot_password(request: Request, session: DbSession, resets: AccountTokenSv
         cooldown = request.app.state.reset_cooldown
         remaining = cooldown.try_start(cooldown_key)
         if remaining == 0:
+            remaining = cooldown.remaining(cooldown_key)
             try:
                 result = resets.create_super_admin_reset(
                     data.email, client_ip=client_ip,
@@ -86,7 +87,13 @@ def forgot_password(request: Request, session: DbSession, resets: AccountTokenSv
                     "%s - password_reset_failed stage=create_token email=%r",
                     client_ip, data.email,
                 )
-                cooldown.clear(cooldown_key)
+                try:
+                    cooldown.clear(cooldown_key)
+                except Exception as exc:
+                    logger.error(
+                        "%s - password_reset_cooldown_clear_failed email=%r error_type=%s",
+                        client_ip, data.email, type(exc).__name__,
+                    )
                 raise
             if result is None:
                 logger.info(
@@ -101,7 +108,6 @@ def forgot_password(request: Request, session: DbSession, resets: AccountTokenSv
                     "reset", cooldown_key,
                 )
                 logger.info("%s - password_reset_email_queued to=%r", client_ip, user.username)
-                remaining = cooldown.remaining(cooldown_key)
         else:
             logger.info("%s - password_reset_cooldown_active email=%r remaining=%s",
                         client_ip, data.email, remaining)

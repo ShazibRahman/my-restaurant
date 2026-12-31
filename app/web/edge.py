@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import PlainTextResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ..backend.config import MAX_REQUEST_BODY_BYTES
@@ -17,6 +18,7 @@ from ..backend.exceptions import (
     DomainValidationError,
     ForbiddenError,
     NotFoundError,
+    RateLimitUnavailableError,
 )
 from ..backend.security import RequestBodyLimitMiddleware
 from .log_paths import safe_log_path
@@ -53,6 +55,12 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
             headers={"Retry-After": str(retry_after)},
         ), cache_control=cache_control)
 
+    def _unavailable_plain_response(*, cache_control):
+        return _security_headers(PlainTextResponse(
+            "Service temporarily unavailable — please try again shortly.",
+            status_code=503,
+        ), cache_control=cache_control)
+
     @app.middleware("http")
     async def limit_and_headers(request: Request, call_next):
         path = request.url.path
@@ -74,20 +82,29 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                 )
         client_ip = request.client.host if request.client else "unknown"
         bot_blocker = getattr(request.app.state, "bot_blocker", None)
-        if bot_blocker is not None and not exempt:
-            blocked_for = bot_blocker.blocked_for(client_ip)
-            if blocked_for:
-                return _rate_limit_plain_response(blocked_for, cache_control=cache_control)
-        if not exempt:
-            retry_after = request.app.state.request_limiter.check(
-                client_ip, is_write=request.method not in ("GET", "HEAD", "OPTIONS")
-            )
-            if retry_after:
-                logger.debug(
-                    "%s - rate_limited method=%s path=%r retry_after=%s",
-                    client_ip, request.method, log_path, retry_after,
+        try:
+            if bot_blocker is not None and not exempt:
+                blocked_for = await run_in_threadpool(bot_blocker.blocked_for, client_ip)
+                if blocked_for:
+                    return _rate_limit_plain_response(blocked_for, cache_control=cache_control)
+            if not exempt:
+                retry_after = await run_in_threadpool(
+                    request.app.state.request_limiter.check,
+                    client_ip,
+                    is_write=request.method not in ("GET", "HEAD", "OPTIONS"),
                 )
-                return _rate_limit_plain_response(retry_after, cache_control=cache_control)
+                if retry_after:
+                    logger.debug(
+                        "%s - rate_limited method=%s path=%r retry_after=%s",
+                        client_ip, request.method, log_path, retry_after,
+                    )
+                    return _rate_limit_plain_response(retry_after, cache_control=cache_control)
+        except RateLimitUnavailableError:
+            logger.error(
+                "%s - rate_limit_unavailable surface=edge method=%s path=%r",
+                client_ip, request.method, log_path,
+            )
+            return _unavailable_plain_response(cache_control=cache_control)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin") or request.headers.get("referer")
             if origin:
@@ -109,7 +126,14 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     )
         response = await call_next(request)
         if response.status_code == 404 and bot_blocker is not None and not exempt:
-            retry_after = bot_blocker.record_404(client_ip, log_path)
+            try:
+                retry_after = await run_in_threadpool(bot_blocker.record_404, client_ip, log_path)
+            except RateLimitUnavailableError:
+                logger.error(
+                    "%s - rate_limit_unavailable surface=edge method=%s path=%r",
+                    client_ip, request.method, log_path,
+                )
+                return _unavailable_plain_response(cache_control=cache_control)
             if retry_after:
                 logger.warning(
                     "%s - bot_blocked surface=edge method=%s path=%r retry_after=%s "
@@ -124,6 +148,15 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
 
     def _error_page(request: Request, status_code: int, message: str):
         return render(request, "error.html", {"message": message}, status_code=status_code)
+
+    @app.exception_handler(RateLimitUnavailableError)
+    async def rate_limit_unavailable_handler(request: Request, exc: RateLimitUnavailableError):
+        logger.error(
+            "%s - rate_limit_unavailable method=%s path=%r",
+            request.client.host if request.client else "unknown",
+            request.method, safe_log_path(request),
+        )
+        return _error_page(request, 503, "Service temporarily unavailable. Please try again shortly.")
 
     @app.exception_handler(CustomerAuthError)
     async def customer_auth_handler(request: Request, exc: CustomerAuthError):

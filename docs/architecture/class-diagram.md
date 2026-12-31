@@ -419,10 +419,10 @@ classDiagram
 - **Money:** all amounts are integer minor units (`*_cents`), displayed as major units with the configurable currency symbol.
 - **Image storage:** `ImageStore` validates/re-encodes uploads via `ImageService` and writes card + thumbnail variants through a `StorageAdapter` (`LocalDiskStorage` or `S3ImageService`); orphan cleanup reconciles referenced `MenuItem.image_file` values against both configured storage and the local upload folder.
 - **Admin path:** `AdminPathPolicy` validates and persists the random or env-configured admin URL prefix; invalid legacy persisted paths regenerate a random path and refresh `admin_path.txt`, while explicit/env invalid paths still raise; `NotificationService` tracks per-staff unread orders via `NotificationRead` rows (`feed(user_id)`, `mark_all_read(user_id)`), while legacy `notifications_read_through` remains the startup baseline/fallback and new staff rows seed to current `orders.max_id()`.
-- **Configuration & scheduling:** `app/backend/config/` owns shared env helpers and feature-owned startup config seams (`paths`, `secret`, `public_url`, `s3`, `admin`, `bot_blocker`, `rate_limit` (`RateLimitConfig` policies + global ceilings passed to `create_app`/`app.state`), `image_cleanup`, `timezone` (`RESTAURANT_TIMEZONE` → `app.state.restaurant_timezone`, consumed by reports/UI/PDF and scheduler cron), `memcached`, `account_tokens`); scheduler, lock, email, and logging modules own their feature env. `create_app` resolves values once and stores them on `app.state`; jobs read state. `Scheduler` (`app/backend/scheduler.py`) runs `@scheduled` jobs from `app/backend/jobs.py::JOBS` and owns job-lock acquire/release; cron `_current_now` uses the configured restaurant timezone. `JobLock` is an ABC with `FileJobLock` and `MemcachedJobLock` adapters selected by `app/backend/locks/factory.py`; the memcached client is a lazy singleton in `app/backend/config/memcached_client.py`.
+- **Configuration & scheduling:** `app/backend/config/` owns shared env helpers and feature-owned startup config seams (`paths`, `secret`, `public_url`, `s3`, `admin`, `bot_blocker`, `rate_limit` (`RateLimitConfig` policies + global ceilings passed to `create_app`/`app.state`), `rate_limit_backend` (`RATE_LIMIT_BACKEND`/`RATE_LIMIT_REDIS_PREFIX`), `image_cleanup`, `timezone` (`RESTAURANT_TIMEZONE` → `app.state.restaurant_timezone`, consumed by reports/UI/PDF and scheduler cron), `redis` (`REDIS_URL`), `account_tokens`); scheduler, lock, email, logging, and security modules own their feature env. `create_app` resolves values once and stores them on `app.state`; jobs read state. `Scheduler` (`app/backend/scheduler.py`) runs `@scheduled` jobs from `app/backend/jobs.py::JOBS` and owns job-lock acquire/release; cron `_current_now` uses the configured restaurant timezone. `JobLock` is an ABC with `FileJobLock` and `RedisJobLock` adapters selected by `JobLockConfig`/`app/backend/locks/factory.py`; the Redis client is a lazy reference-counted singleton in `app/backend/config/redis_client.py` shared by job lock and shared rate limiting.
 - **Order lifecycle:** `app/backend/models/order_status.py` owns status values, open/finished sets, editable statuses, and transitions. `table_snapshot` is pure; `TableService` read methods share one internal deferred→immediate orchestration and `AdminBoardService` uses deferred snapshots unless `should_release_if_idle` requires `current_table_out` to mutate under `immediate_begin`; `list_tables` batches grouped order loading once. `AdminBoardService.page(user_id)/live(user_id)` is the only admin-board read interface; legacy test-only `OrderService`/`NotificationService` read methods and `AdminBoardOut` were removed. `request_id` replay uses `orders.request_fingerprint` so same-cart retries survive line edits while different carts/sessions conflict. `migrations.py` schema version 2 adds `idx_orders_status_updated(status, updated_at)`, version 3 adds nullable `orders.request_fingerprint`, and version 4 adds `notification_reads(admin_user_id PK FK admin_users CASCADE, read_through)` for per-staff unread markers.
 - **Web seams:** `app/web/rendering.py` owns template rendering and takes explicit settings (error pages need no database); `app/web/pdf.py` owns PDF responses; `app/web/form_action.py` owns the shared mutation pipeline with `run_action` (parse/log core, method/path + optional `detail` context, failure tracebacks) and `execute_action` (redirect wrapper); `app/web/log_paths.py` sanitizes logged request paths so the admin path becomes `<admin>`; `app/web/edge.py` owns HTTP edge policy, security headers, asset exemptions/cache headers, bot-block logging once per ban, and error-page mapping (including request-validation `422` responses); daily app logs keep `uvicorn.error` tracebacks while `uvicorn.access` is disabled via `app/logging_config.py`; `app/web/dependencies.py` keeps auth, request wiring, URL/form helpers, `rate_limit_response`, and trusted identity rate-limit checks (`get_admin_context`, `require_customer`), including `require_permission`/`require_super_admin`.
-- **Rate limiting:** `app/backend/security/rate_limit_policy.py` owns frozen `RateLimitPolicy`; `RateLimitConfig` owns defaults/`RATE_LIMIT_*` env overrides; `RateLimiter` performs atomic multi-policy fixed windows over one bounded thread-safe `TimedStore` (`update_many`, monotonic expiry, max-entry eviction). Middleware keeps a generous global per-IP `RequestLimiter` ceiling and exempts `/static/` + `/uploads/`; customer session/table-sitting policies apply in `customer_routes.py`; staff/Super Admin user policies apply in `get_admin_context`; `LoginThrottle` keeps IP+normalized-username lockout; invalid QR attempts are IP-limited.
+- **Rate limiting:** `app/backend/security/rate_limit_policy.py` owns frozen `RateLimitPolicy`; `RateLimitConfig` owns defaults/`RATE_LIMIT_*` env overrides; `RateLimiter` performs atomic multi-policy fixed windows through an injected fixed-window store: memory (`MemoryFixedWindowStore`/`TimedStore`, monotonic expiry, max-entry eviction) or Redis (`RedisFixedWindowStore`, Lua script using server `TIME`, all-or-none multi-policy increment, TTL + retention margin; Redis ignores `RATE_LIMIT_MAX_ENTRIES` and relies on TTL/`maxmemory`/`noeviction`). `RequestLimiter` uses the same store; middleware keeps a generous global per-IP ceiling and exempts `/static/` + `/uploads/`; customer session/table-sitting policies apply in `customer_routes.py`; staff/Super Admin user policies apply in `get_admin_context`; `LoginThrottle`, reset/account-email cooldowns and `BotBlocker` have memory or Redis stores selected by `RATE_LIMIT_BACKEND`. Redis keys are versioned under `RATE_LIMIT_REDIS_PREFIX` and HMAC-hashed with persisted `SECRET_KEY`; Redis errors fail closed with 503 and no local fallback. Standalone Redis only (multi-key Lua not Cluster-safe).
 - **Staff RBAC:** one `AdminUser` table with protected `is_super_admin` flag and one optional `role_id`; `Role` + `RolePermission` store custom roles; `app/backend/security/permissions.py` owns permission IDs, display names, modules, icons, and `permission_catalog()`; `GET /admin/roles/permissions` exposes the catalog to the Super-Admin-only Roles page (`roles.js` renders the grouped accordion). `AuthorizationService` resolves live role permissions, owns the single role-assignability predicate used by both `ensure_can_assign_role` and `assignable_roles`, and checks actor scope; `RoleManagementService` and `UserManagementService` own Super-Admin/role and delegated staff lifecycle; `AuditService` writes `audit_logs` inside mutations; `AccountTokenService` owns single-use hashed activation/reset tokens (stored in `admin_password_resets` with `purpose`) and derives account-email purpose from password state (`purpose_for_password_state`); `UserManagementService` owns the account-email cooldown key (`email_cooldown_key`). Minimal versioned SQLite migrations live in `app/backend/database/migrations.py`.
 - **UI system:** `app/web/static/style.css` owns design tokens, layouts, components, and responsive rules; `admin.js` owns the collapsible grouped sidebar, mobile drawer, notifications, and shared print/background behavior; `roles.js` owns the permission accordion; `admin_menu.js` owns menu add/edit dialogs, dirty-close confirmation, photo previews, and in-place menu saves; `confirm.js` owns the shared confirmation dialog and `confirmAction` Promise used by menu dialogs; customer menu/cart behavior stays in `menu.js`/`orders.js`/`confirm.js`.
 
@@ -445,22 +445,42 @@ classDiagram
         + release(name) None
     }
     class FileJobLock
-    class MemcachedJobLock
-    class MemcachedClient {
-        + get(host, port, ...) Client
+    class RedisJobLock
+    class RedisClient {
+        + get(url, ...) Redis
+        + acquire(url, ...) Redis
+        + release() None
+        + reference_count() int
         + reset() None
     }
-    class MemcachedConfig {
-        + host: str
-        + port: int
-        + prefix: str
+    class RedisFixedWindowStore {
+        + consume_many(rules) int
+    }
+    class RedisLoginThrottleStore {
+        + locked_for(key) int
+        + record_failure(key) None
+        + record_success(key) None
+    }
+    class RedisResetCooldown {
+        + try_start(key) int
+        + remaining(key) int
+        + clear(key) None
+    }
+    class RedisBotBlocker {
+        + blocked_for(ip) int
+        + record_404(ip, path) int
+    }
+    class JobLockConfig {
+        + backend: str
+        + lock_dir: Path
+        + redis_prefix: str
         + ttl_seconds: float
-        + from_env() MemcachedConfig
-        + client() MemcachedClientType
+        + from_env(default_lock_dir) JobLockConfig
     }
     class LockFactory {
         <<module>>
-        + build_job_lock_from_env(lock_dir) JobLock
+        + build_job_lock(config, redis_client) JobLock
+        + build_job_lock_from_env(lock_dir, redis_client) JobLock
     }
     class ScheduledJobs {
         <<module>>
@@ -470,11 +490,14 @@ classDiagram
 
     Scheduler o--> JobLock
     FileJobLock --|> JobLock
-    MemcachedJobLock --|> JobLock
-    MemcachedJobLock o--> MemcachedClient
-    MemcachedConfig o--> MemcachedClient
+    RedisJobLock --|> JobLock
+    RedisJobLock ..> RedisClient : uses injected client
+    RedisFixedWindowStore ..> RedisClient : uses injected client
+    RedisLoginThrottleStore ..> RedisClient : uses injected client
+    RedisResetCooldown ..> RedisClient : uses injected client
+    RedisBotBlocker ..> RedisClient : uses injected client
     LockFactory --> FileJobLock
-    LockFactory --> MemcachedJobLock
-    MemcachedConfig --> MemcachedJobLock : configures
+    LockFactory --> RedisJobLock
+    JobLockConfig --> RedisJobLock : configures
     ScheduledJobs --> Scheduler : registered jobs
 ```
