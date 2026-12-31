@@ -752,6 +752,32 @@ class AdminAppTests(HttpBase):
         self.assertFalse((self.app.state.upload_dir / temp_img).exists())
         self.assertFalse((self.app.state.upload_dir / (temp_img[:-4] + "-thumb.jpg")).exists())
 
+    def test_menu_form_errors_still_redirect_for_non_js_forms(self):
+        admin = self.admin()
+        r = admin.post("/admin/items", data={
+            "category_id": str(self.ids["main_id"]), "name": "Bad price", "price": "abc",
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertIn("err=", r.headers["location"])
+
+    def test_admin_menu_renders_item_and_category_dialogs(self):
+        admin = self.admin()
+        html = admin.get("/admin/menu").text
+        for marker in (
+            'id="add-category-dialog"', 'id="add-item-dialog"',
+            f'id="edit-item-{self.ids["biryani"]}"',
+            f'id="edit-category-{self.ids["main_id"]}"',
+            f'action="/admin/items/{self.ids["biryani"]}/update"',
+            f'action="/admin/categories/{self.ids["main_id"]}/update"',
+            'class="menu-dialog"',
+        ):
+            self.assertIn(marker, html)
+        self.assertNotIn("edit-drawer", html)
+        self.assertNotIn("admin-create-grid", html)
+        self.assertIn('value="Biryani"', html)
+        self.assertIn('value="250.00"', html)
+        self.assertIn("Slow-cooked dum biryani with saffron rice", html)
+
     def test_menu_forms_keep_error_messages_and_log_events(self):
         admin = self.admin()
         with self.assertLogs("restaurant.menu", level="INFO") as logs:

@@ -49,6 +49,30 @@ class UiCohesionTests(unittest.TestCase):
         menu_js = (STATIC / "menu.js").read_text()
         self.assertIn("link.hidden = block.hidden", menu_js)
 
+    def test_menu_management_uses_dialogs_without_inline_forms(self):
+        template = (TEMPLATES / "admin_menu.html").read_text()
+        css = (STATIC / "style.css").read_text()
+        js = (STATIC / "admin_menu.js").read_text()
+        self.assertIn('id="add-category-dialog"', template)
+        self.assertIn('id="add-item-dialog"', template)
+        self.assertIn("edit-category-{{ category.id }}", template)
+        self.assertIn("edit-item-{{ item.id }}", template)
+        self.assertNotIn("edit-drawer", template)
+        self.assertNotIn("cat-edit", template)
+        self.assertNotIn("admin-create-grid", template)
+        self.assertIn('src="/static/admin_menu.js"', template)
+        self.assertIn("data-photo-clear", template)
+        self.assertIn("menu-option-box", template)
+        self.assertIn(".menu-option input:checked + .menu-option-box", css)
+        self.assertIn(".menu-dialog:not([open])", css)
+        self.assertIn(".menu-dialog", css)
+        self.assertIn("showModal", js)
+        self.assertIn("FileReader", js)
+        self.assertIn("confirmAction", js)
+        self.assertIn("#admin-main", js)
+        self.assertIn("#admin-main > .flash.err", js)
+        self.assertIn("novalidate", template)
+
 
 if __name__ == "__main__":
     unittest.main()

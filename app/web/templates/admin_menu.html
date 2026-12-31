@@ -6,68 +6,11 @@
     <h1>Menu</h1>
     <p class="sub">Categories are your menu's L1 sections — Main Dish, Side, Beverage, Dessert, or anything you like. Add items inside them with prices, photos and availability. Customers can change an order only within one minute of placing it.</p>
   </div>
-</div>
-
-<div class="admin-create-grid">
   {% if can('menu:create') %}
-  <details class="card panel">
-    <summary class="panel-summary"><h2>Add category</h2><span class="btn btn-outline btn-sm">New L1 category</span></summary>
-    <form method="post" action="{{ admin_base }}/categories" class="form-grid">
-      <div class="field" style="grid-column: span 2;">
-        <label for="cat-name">Name</label>
-        <input class="input" id="cat-name" name="name" maxlength="100" required placeholder="e.g. Main Dish, Dessert, Beverage">
-      </div>
-      <div class="field">
-        <label for="cat-sort">Sort order</label>
-        <input class="input" id="cat-sort" name="sort_order" type="number" value="0" step="1">
-      </div>
-      <div class="field">
-        <span class="field-label">Visibility</span>
-        <label class="check"><input type="checkbox" name="is_active" checked> Active</label>
-      </div>
-      <div class="wide">
-        <button class="btn" type="submit">Add category</button>
-      </div>
-    </form>
-  </details>
-
-  <details class="card panel">
-    <summary class="panel-summary"><h2>Add dish or drink</h2><span class="btn btn-outline btn-sm">New item</span></summary>
-    <form method="post" action="{{ admin_base }}/items" enctype="multipart/form-data" class="form-grid">
-      <div class="field wide">
-        <label for="new-item-cat">Category</label>
-        <select class="input" id="new-item-cat" name="category_id" required>
-          {% for category in menu %}
-          <option value="{{ category.id }}">{{ category.name }}{% if not category.is_active %} (hidden){% endif %}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="field">
-        <label for="new-item-name">Name</label>
-        <input class="input" id="new-item-name" name="name" maxlength="100" required>
-      </div>
-      <div class="field">
-        <label for="new-item-price">Price ({{ settings.currency_code }})</label>
-        <input class="input" id="new-item-price" name="price" inputmode="decimal" required placeholder="e.g. 250.00">
-      </div>
-      <div class="field wide">
-        <label for="new-item-desc">Description</label>
-        <input class="input" id="new-item-desc" name="description" maxlength="500" placeholder="Optional — a line on what's in it">
-      </div>
-      <div class="field">
-        <label for="new-item-image">Photo (JPG, PNG, GIF or WebP, max 5 MB — resized automatically)</label>
-        <input class="input" id="new-item-image" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" style="padding: 8px 10px;">
-      </div>
-      <div class="field">
-        <span class="field-label">Options</span>
-        <div style="display: flex; gap: 12px; flex-wrap: wrap;">
-          <label class="check"><input type="checkbox" name="is_veg"> Vegetarian</label>
-          <label class="check"><input type="checkbox" name="is_available" checked> Available</label>
-        </div>
-      </div>
-      <div class="wide"><button class="btn" type="submit">Add item</button></div>
-    </form>
-  </details>
+  <div class="page-head-actions">
+    <button class="btn btn-outline" type="button" data-menu-modal-open="add-category-dialog" data-menu-focus-key="add-category" aria-haspopup="dialog">Add category</button>
+    <button class="btn" type="button" data-menu-modal-open="add-item-dialog" data-menu-focus-key="add-item" aria-haspopup="dialog">Add dish or drink</button>
+  </div>
   {% endif %}
 </div>
 
@@ -80,8 +23,11 @@
     </div>
     <div class="table-actions">
       {% if not category.is_active %}<span class="pill off">Hidden</span>{% endif %}
+      {% if can('menu:edit') %}
+      <button class="btn btn-outline btn-sm" type="button" data-menu-modal-open="edit-category-{{ category.id }}" data-menu-focus-key="category-{{ category.id }}" aria-haspopup="dialog">Edit category</button>
+      {% endif %}
       {% if can('menu:delete') %}
-      <form method="post" action="{{ admin_base }}/categories/{{ category.id }}/delete"
+      <form id="delete-category-{{ category.id }}" method="post" action="{{ admin_base }}/categories/{{ category.id }}/delete"
             data-confirm="Delete category {{ category.name }} and its items? Past orders keep their records."
             data-confirm-label="Delete category">
         <button class="btn btn-danger btn-sm" type="submit">Delete category</button>
@@ -90,29 +36,8 @@
     </div>
   </div>
 
-  {% if can('menu:edit') %}
-  <details class="cat-edit">
-    <summary>Edit category</summary>
-    <form method="post" action="{{ admin_base }}/categories/{{ category.id }}/update" class="form-grid">
-      <div class="field" style="grid-column: span 2;">
-        <label for="cat-{{ category.id }}-name">Name</label>
-        <input class="input" id="cat-{{ category.id }}-name" name="name" value="{{ category.name }}" maxlength="100" required>
-      </div>
-      <div class="field">
-        <label for="cat-{{ category.id }}-sort">Sort order</label>
-        <input class="input" id="cat-{{ category.id }}-sort" name="sort_order" type="number" value="{{ category.sort_order }}" step="1">
-      </div>
-      <div class="field">
-        <span class="field-label">Visibility</span>
-        <label class="check"><input type="checkbox" name="is_active" {% if category.is_active %}checked{% endif %}> Active</label>
-      </div>
-      <div class="wide"><button class="btn btn-sm" type="submit">Save category</button></div>
-    </form>
-  </details>
-  {% endif %}
-
   {% if category["items"] %}
-  <div class="item-admin-grid" style="margin-top: 14px;">
+  <div class="item-admin-grid">
     {% for item in category["items"] %}
     <div class="item-admin">
       <div class="item-admin-top">
@@ -121,28 +46,222 @@
         {% else %}
         <div class="item-admin-thumb empty" aria-hidden="true">{{ item.name[:1] }}</div>
         {% endif %}
-        <div style="flex: 1; min-width: 0;">
+        <div class="item-admin-body">
           <div class="item-admin-name">
             <span class="veg-mark {{ 'veg' if item.is_veg else 'nonveg' }}" title="{{ 'Vegetarian' if item.is_veg else 'Non-vegetarian' }}"></span><span class="sr-only">{{ 'VEG' if item.is_veg else 'NON-VEG' }}</span>
             {{ item.name }}
           </div>
           <div class="item-admin-price">{{ currency_symbol }}{{ item.price_cents | money }}</div>
-          <div style="margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap;">
+          <div class="item-admin-pills">
             {% if item.is_available %}<span class="pill on">Available</span>{% else %}<span class="pill off">Not available</span>{% endif %}
             {% if item.description %}<span class="pill stone" title="{{ item.description }}">{{ item.description[:24] }}{% if item.description|length > 24 %}…{% endif %}</span>{% endif %}
           </div>
         </div>
       </div>
 
-      {% if can('menu:edit') %}
-      <details class="edit-drawer">
-        <summary>Edit item</summary>
-        <form method="post" action="{{ admin_base }}/items/{{ item.id }}/update" enctype="multipart/form-data">
+      <div class="item-admin-actions">
+        {% if can('menu:edit') %}
+        <button class="btn btn-outline btn-sm" type="button" data-menu-modal-open="edit-item-{{ item.id }}" data-menu-focus-key="item-{{ item.id }}" aria-haspopup="dialog">Edit item</button>
+        {% endif %}
+        {% if can('menu:delete') %}
+        <form id="delete-item-{{ item.id }}" method="post" action="{{ admin_base }}/items/{{ item.id }}/delete"
+              data-confirm="Delete {{ item.name }} from the menu? Past orders keep their records."
+              data-confirm-label="Delete item">
+          <button class="btn btn-danger btn-sm" type="submit">Delete item</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted small empty-category-copy">No items in this category yet.</p>
+  {% endif %}
+</section>
+{% endfor %}
+
+{% if can('menu:create') %}
+<dialog class="menu-dialog" id="add-category-dialog" data-menu-dialog data-menu-focus-key="add-category"
+        aria-labelledby="add-category-title" aria-describedby="add-category-desc">
+  <div class="menu-dialog-card">
+    <div class="menu-dialog-head">
+      <div>
+        <h2 id="add-category-title">Add category</h2>
+        <p class="small muted" id="add-category-desc">Create an L1 section to group menu items.</p>
+      </div>
+      <button class="icon-btn" type="button" data-menu-modal-close aria-label="Close add category dialog" title="Close">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="{{ admin_base }}/categories" class="menu-form" data-menu-modal-form novalidate>
+      <div class="menu-dialog-body">
+        <div class="flash err menu-dialog-error" role="alert" hidden></div>
+        <div class="form-grid menu-form-grid">
+          <div class="field wide">
+            <label for="cat-name">Name</label>
+            <input class="input" id="cat-name" name="name" maxlength="100" required placeholder="e.g. Main Dish, Dessert, Beverage">
+          </div>
           <div class="field">
+            <label for="cat-sort">Sort order</label>
+            <input class="input" id="cat-sort" name="sort_order" type="number" value="0" step="1">
+          </div>
+          <div class="field">
+            <span class="field-label">Visibility</span>
+            <label class="check"><input type="checkbox" name="is_active" checked> Active</label>
+          </div>
+        </div>
+      </div>
+      <div class="menu-dialog-footer">
+        <div class="menu-dialog-actions">
+          <button class="btn btn-outline" type="button" data-menu-modal-close>Cancel</button>
+          <button class="btn" type="submit" data-menu-save>Add category</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog class="menu-dialog" id="add-item-dialog" data-menu-dialog data-menu-focus-key="add-item"
+        aria-labelledby="add-item-title" aria-describedby="add-item-desc">
+  <div class="menu-dialog-card">
+    <div class="menu-dialog-head">
+      <div>
+        <h2 id="add-item-title">Add dish or drink</h2>
+        <p class="small muted" id="add-item-desc">Add an item with its price, photo and availability.</p>
+      </div>
+      <button class="icon-btn" type="button" data-menu-modal-close aria-label="Close add item dialog" title="Close">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="{{ admin_base }}/items" enctype="multipart/form-data" class="menu-form" data-menu-modal-form novalidate>
+      <div class="menu-dialog-body">
+        <div class="flash err menu-dialog-error" role="alert" hidden></div>
+        <div class="form-grid menu-form-grid">
+          <div class="field wide">
+            <label for="new-item-cat">Category</label>
+            <select class="input" id="new-item-cat" name="category_id" required>
+              {% for category in menu %}
+              <option value="{{ category.id }}">{{ category.name }}{% if not category.is_active %} (hidden){% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="new-item-name">Name</label>
+            <input class="input" id="new-item-name" name="name" maxlength="100" required>
+          </div>
+          <div class="field">
+            <label for="new-item-price">Price ({{ settings.currency_code }})</label>
+            <input class="input" id="new-item-price" name="price" inputmode="decimal" required placeholder="e.g. 250.00">
+          </div>
+          <div class="field wide">
+            <label for="new-item-desc">Description</label>
+            <textarea class="input" id="new-item-desc" name="description" maxlength="500" rows="3" placeholder="Optional — a line on what's in it"></textarea>
+          </div>
+          <div class="field wide">
+            <span class="field-label">Photo</span>
+            <div class="photo-field">
+              <div class="photo-preview" data-photo-preview-wrap>
+                <img class="photo-preview-img" data-photo-preview hidden alt="">
+                <div class="photo-preview-empty" data-photo-preview-empty aria-hidden="true">No photo</div>
+              </div>
+              <div class="photo-controls">
+                <input class="input" id="new-item-image" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" data-photo-input>
+                <button class="btn btn-outline btn-sm photo-clear-btn" type="button" data-photo-clear hidden>Clear selected photo</button>
+                <p class="small muted">JPG, PNG, GIF or WebP, max 5 MB — resized automatically.</p>
+              </div>
+            </div>
+          </div>
+          <fieldset class="field wide menu-options-field">
+            <legend class="field-label">Options</legend>
+            <div class="menu-option-grid">
+              <label class="menu-option"><input type="checkbox" name="is_veg"><span class="menu-option-box" aria-hidden="true"></span><span class="menu-option-copy"><strong>Vegetarian</strong><span class="small muted">Show veg mark</span></span></label>
+              <label class="menu-option"><input type="checkbox" name="is_available" checked><span class="menu-option-box" aria-hidden="true"></span><span class="menu-option-copy"><strong>Available</strong><span class="small muted">Customers can order it</span></span></label>
+            </div>
+          </fieldset>
+        </div>
+      </div>
+      <div class="menu-dialog-footer">
+        <div class="menu-dialog-actions">
+          <button class="btn btn-outline" type="button" data-menu-modal-close>Cancel</button>
+          <button class="btn" type="submit" data-menu-save>Add item</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}
+
+{% for category in menu %}
+{% if can('menu:edit') %}
+<dialog class="menu-dialog" id="edit-category-{{ category.id }}" data-menu-dialog data-menu-focus-key="category-{{ category.id }}"
+        aria-labelledby="edit-category-title-{{ category.id }}" aria-describedby="edit-category-desc-{{ category.id }}">
+  <div class="menu-dialog-card">
+    <div class="menu-dialog-head">
+      <div>
+        <h2 id="edit-category-title-{{ category.id }}">Edit category</h2>
+        <p class="small muted" id="edit-category-desc-{{ category.id }}">Update name, order and visibility for {{ category.name }}.</p>
+      </div>
+      <button class="icon-btn" type="button" data-menu-modal-close aria-label="Close edit category dialog" title="Close">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="{{ admin_base }}/categories/{{ category.id }}/update" class="menu-form" data-menu-modal-form novalidate>
+      <div class="menu-dialog-body">
+        <div class="flash err menu-dialog-error" role="alert" hidden></div>
+        <div class="form-grid menu-form-grid">
+          <div class="field wide">
+            <label for="cat-{{ category.id }}-name">Name</label>
+            <input class="input" id="cat-{{ category.id }}-name" name="name" value="{{ category.name }}" maxlength="100" required>
+          </div>
+          <div class="field">
+            <label for="cat-{{ category.id }}-sort">Sort order</label>
+            <input class="input" id="cat-{{ category.id }}-sort" name="sort_order" type="number" value="{{ category.sort_order }}" step="1">
+          </div>
+          <div class="field">
+            <span class="field-label">Visibility</span>
+            <label class="check"><input type="checkbox" name="is_active" {% if category.is_active %}checked{% endif %}> Active</label>
+          </div>
+        </div>
+      </div>
+      <div class="menu-dialog-footer">
+        {% if can('menu:delete') %}
+        <button class="btn btn-danger btn-sm menu-dialog-destructive" type="submit" form="delete-category-{{ category.id }}"
+                data-confirm="Delete category {{ category.name }} and its items? Past orders keep their records."
+                data-confirm-label="Delete category">Delete category</button>
+        {% endif %}
+        <div class="menu-dialog-actions">
+          <button class="btn btn-outline" type="button" data-menu-modal-close>Cancel</button>
+          <button class="btn" type="submit" data-menu-save>Save changes</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}
+
+{% for item in category["items"] %}
+{% if can('menu:edit') %}
+<dialog class="menu-dialog" id="edit-item-{{ item.id }}" data-menu-dialog data-menu-focus-key="item-{{ item.id }}"
+        aria-labelledby="edit-item-title-{{ item.id }}" aria-describedby="edit-item-desc-{{ item.id }}">
+  <div class="menu-dialog-card">
+    <div class="menu-dialog-head">
+      <div>
+        <h2 id="edit-item-title-{{ item.id }}">Edit menu item</h2>
+        <p class="small muted" id="edit-item-desc-{{ item.id }}">Update details, photo and availability for {{ item.name }}.</p>
+      </div>
+      <button class="icon-btn" type="button" data-menu-modal-close aria-label="Close edit item dialog" title="Close">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form method="post" action="{{ admin_base }}/items/{{ item.id }}/update" enctype="multipart/form-data" class="menu-form" data-menu-modal-form novalidate>
+      <div class="menu-dialog-body">
+        <div class="flash err menu-dialog-error" role="alert" hidden></div>
+        <div class="form-grid menu-form-grid">
+          <div class="field wide">
             <label for="item-{{ item.id }}-category">Category</label>
             <select class="input" id="item-{{ item.id }}-category" name="category_id" required>
               {% for c in menu %}
-              <option value="{{ c.id }}" {% if c.id == item.category_id %}selected{% endif %}>{{ c.name }}</option>
+              <option value="{{ c.id }}" {% if c.id == item.category_id %}selected{% endif %}>{{ c.name }}{% if not c.is_active %} (hidden){% endif %}</option>
               {% endfor %}
             </select>
           </div>
@@ -154,39 +273,55 @@
             <label for="item-{{ item.id }}-price">Price ({{ settings.currency_code }})</label>
             <input class="input" id="item-{{ item.id }}-price" name="price" value="{{ item.price_cents | money }}" inputmode="decimal" required>
           </div>
-          <div class="field">
+          <div class="field wide">
             <label for="item-{{ item.id }}-description">Description</label>
-            <input class="input" id="item-{{ item.id }}-description" name="description" value="{{ item.description }}" maxlength="500">
+            <textarea class="input" id="item-{{ item.id }}-description" name="description" maxlength="500" rows="3">{{ item.description }}</textarea>
           </div>
-          <div class="field">
-            <label for="item-{{ item.id }}-image">Photo (JPG, PNG, GIF or WebP, max 5 MB — resized automatically)</label>
-            <input class="input" id="item-{{ item.id }}-image" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" style="padding: 8px 10px;">
+          <div class="field wide">
+            <span class="field-label">Photo</span>
+            <div class="photo-field">
+              <div class="photo-preview" data-photo-preview-wrap>
+                <img class="photo-preview-img" data-photo-preview
+                     {% if item.image_file %}src="{{ image_url(item.image_file, thumb=False) }}" data-original-src="{{ image_url(item.image_file, thumb=False) }}" data-original-alt="Current photo for {{ item.name }}" alt="Current photo for {{ item.name }}"{% else %}data-original-src="" data-original-alt="" hidden alt=""{% endif %}>
+                <div class="photo-preview-empty" data-photo-preview-empty {% if item.image_file %}hidden{% endif %} aria-hidden="true">No photo</div>
+              </div>
+              <div class="photo-controls">
+                <input class="input" id="item-{{ item.id }}-image" name="image" type="file" accept="image/jpeg,image/png,image/gif,image/webp" data-photo-input>
+                <button class="btn btn-outline btn-sm photo-clear-btn" type="button" data-photo-clear hidden>Clear selected photo</button>
+                <p class="small muted">JPG, PNG, GIF or WebP, max 5 MB — resized automatically.</p>
+                {% if item.image_file %}
+                <label class="check" data-photo-remove-row><input type="checkbox" name="remove_image" data-photo-remove> Remove current photo</label>
+                {% endif %}
+              </div>
+            </div>
           </div>
-          {% if item.image_file %}
-          <label class="check"><input type="checkbox" name="remove_image"> Remove current photo</label>
-          {% endif %}
-          <div class="checks">
-            <label class="check"><input type="checkbox" name="is_veg" {% if item.is_veg %}checked{% endif %}> Vegetarian</label>
-            <label class="check"><input type="checkbox" name="is_available" {% if item.is_available %}checked{% endif %}> Available</label>
-          </div>
-          <button class="btn btn-sm" type="submit">Save item</button>
-        </form>
-      </details>
-      {% endif %}
-
-      {% if can('menu:delete') %}
-      <form method="post" action="{{ admin_base }}/items/{{ item.id }}/delete" style="margin-top: 8px;"
-            data-confirm="Delete {{ item.name }} from the menu? Past orders keep their records."
-            data-confirm-label="Delete item">
-        <button class="btn btn-danger btn-sm" type="submit">Delete item</button>
-      </form>
-      {% endif %}
-    </div>
-    {% endfor %}
+          <fieldset class="field wide menu-options-field">
+            <legend class="field-label">Options</legend>
+            <div class="menu-option-grid">
+              <label class="menu-option"><input type="checkbox" name="is_veg" {% if item.is_veg %}checked{% endif %}><span class="menu-option-box" aria-hidden="true"></span><span class="menu-option-copy"><strong>Vegetarian</strong><span class="small muted">Show veg mark</span></span></label>
+              <label class="menu-option"><input type="checkbox" name="is_available" {% if item.is_available %}checked{% endif %}><span class="menu-option-box" aria-hidden="true"></span><span class="menu-option-copy"><strong>Available</strong><span class="small muted">Customers can order it</span></span></label>
+            </div>
+          </fieldset>
+        </div>
+      </div>
+      <div class="menu-dialog-footer">
+        {% if can('menu:delete') %}
+        <button class="btn btn-danger btn-sm menu-dialog-destructive" type="submit" form="delete-item-{{ item.id }}"
+                data-confirm="Delete {{ item.name }} from the menu? Past orders keep their records."
+                data-confirm-label="Delete item">Delete item</button>
+        {% endif %}
+        <div class="menu-dialog-actions">
+          <button class="btn btn-outline" type="button" data-menu-modal-close>Cancel</button>
+          <button class="btn" type="submit" data-menu-save>Save changes</button>
+        </div>
+      </div>
+    </form>
   </div>
-  {% else %}
-  <p class="muted small" style="margin-top: 10px;">No items in this category yet.</p>
-  {% endif %}
-</section>
+</dialog>
+{% endif %}
 {% endfor %}
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script src="/static/admin_menu.js"></script>
 {% endblock %}
