@@ -88,6 +88,7 @@ Initial in-memory single-worker policies (configurable via `RATE_LIMIT_*` env va
 - Activation and reset links expire using `ACCOUNT_SETUP_TTL_SECONDS` / `ACCOUNT_RESET_TTL_SECONDS` and are single-use. Failed/mismatched reset attempts do not consume the link; requesting/issuing a new link immediately invalidates all earlier tokens for that user.
 - A successful password setup/reset updates the Argon2id hash, marks the password initialized, signs out all sessions, and revokes every token for that user.
 - Reset emails include an inline PNG brand logo (embedded in the email, not loaded from an external URL) with a plain-text fallback. Reset links use the trusted `PUBLIC_BASE_URL`.
+- Server logs record `password_reset_skipped reason=no_active_super_admin email=<normalized email> scope=super_admin` when the address is unknown, belongs to a staff account, or matches no active Super Admin; the public response stays generic. Successful requests log `password_reset_email_queued` and `password_reset_email_sent` without tokens.
 - Reset requests have a **2-minute resend cooldown** per IP + email; the forgot-password page shows a live countdown and disables the button until it reaches 0. The cooldown is in-memory and resets on restart.
 - `ADMIN_RESET_PASSWORD=1` remains an emergency fallback and should be unset afterwards.
 

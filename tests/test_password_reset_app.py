@@ -184,6 +184,27 @@ class PasswordResetAppTests(unittest.TestCase):
         )
         self.assertEqual(client.get(f"/admin/reset-password?token={old_token}").status_code, 400)
 
+    def test_forgot_password_skip_logs_no_active_super_admin(self):
+        helpers.seed_staff(self.app, "staff@example.com", ["orders:view"])
+        client = self.client()
+        with self.assertLogs("restaurant.auth", level="INFO") as logs:
+            for email in ("nobody@example.com", "staff@example.com"):
+                response = client.post("/admin/forgot-password", data={"email": email},
+                                       follow_redirects=False)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("If that email is registered", response.text)
+        self.assertEqual(self.sender.sent, [])
+        output = "\n".join(logs.output)
+        for email in ("nobody@example.com", "staff@example.com"):
+            self.assertIn(
+                "password_reset_skipped reason=no_active_super_admin "
+                f"email={email!r} scope=super_admin",
+                output,
+            )
+        self.assertNotIn("password_reset_email_queued", output)
+        with self.app.state.database.new_session() as session:
+            self.assertEqual(session.query(AdminPasswordReset).count(), 0)
+
     def test_forgot_password_exception_clears_cooldown_but_none_keeps_it(self):
         from unittest import mock
         from app.backend.services import AccountTokenService
