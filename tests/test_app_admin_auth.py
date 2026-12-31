@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 import tests.helpers as helpers
 from app.backend import models
 from app.backend.config.admin import AdminConfig
-from app.backend.security import CookieService, RequestLimiter
+from app.backend.security import BotBlocker, CookieService, RequestLimiter
 from app.main import create_app
 
 
@@ -65,6 +65,42 @@ class AdminAuthAppTests(unittest.TestCase):
         self.assertEqual(r.status_code, 401)
         self.assertIn('value="admin"', r.text)
         self.assertIn('aria-invalid="true"', r.text)
+
+    def test_bot_blocker_exempts_static_and_uploads(self):
+        self.app.state.bot_blocker = BotBlocker(threshold=2, window_seconds=60, ban_seconds=120)
+        (self.root / "uploads" / "probe.png").write_bytes(b"png")
+        c = self.client()
+        self.assertEqual(c.get("/nope-1").status_code, 404)
+        blocked = c.get("/nope-2")
+        self.assertEqual(blocked.status_code, 429)
+        self.assertIn("retry-after", blocked.headers)
+        for path in ("/static/style.css", "/static/money.js", "/uploads/probe.png"):
+            with self.subTest(path=path):
+                self.assertEqual(c.get(path).status_code, 200)
+        self.assertEqual(c.get("/uploads/missing.png").status_code, 404)
+        self.assertEqual(c.get("/nope-3").status_code, 429)
+
+    def test_no_store_on_dynamic_responses_and_static_cache_headers(self):
+        c = self.client()
+        self.assertEqual(c.get("/admin/orders", follow_redirects=False).headers.get("cache-control"), "no-store")
+        unauthorized = c.post("/admin/orders/1/status", data={"new_status": "preparing"}, follow_redirects=False)
+        self.assertEqual(unauthorized.status_code, 401)
+        self.assertEqual(unauthorized.headers.get("cache-control"), "no-store")
+        blocked = c.post("/admin/login", data={}, headers={"origin": "https://evil.example"}, follow_redirects=False)
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.headers.get("cache-control"), "no-store")
+        self.assertEqual(c.get("/does-not-exist").headers.get("cache-control"), "no-store")
+        self.assertEqual(self.login(c).status_code, 303)
+        for path in ("/admin/orders", "/admin/orders/live"):
+            with self.subTest(path=path):
+                r = c.get(path)
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.headers.get("cache-control"), "no-store")
+        for path in ("/static/style.css", "/static/money.js"):
+            with self.subTest(path=path):
+                self.assertEqual(c.get(path).headers.get("cache-control"), "no-cache")
+        (self.root / "uploads" / "cache-probe.png").write_bytes(b"png")
+        self.assertIsNone(c.get("/uploads/cache-probe.png").headers.get("cache-control"))
 
     def test_invalid_path_id_returns_styled_error_page_without_echo(self):
         c = self.client()

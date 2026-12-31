@@ -746,7 +746,7 @@ details[open] > .panel-summary::after { content: "−"; }
   .role-permissions { grid-column: 2; grid-row: 1; text-align: right; }
   .role-assigned { grid-column: 1; }
   .role-row-actions { grid-column: 2; grid-row: 2; }
-  .role-dialog { max-height: 92vh; }
+  .user-edit-dialog.role-dialog { max-height: 92vh; }
   .role-dialog-card { max-height: 92vh; }
   .role-dialog-head, .role-dialog-body, .role-dialog-actions { padding-left: 16px; padding-right: 16px; }
   .role-dialog-actions { flex-direction: column; }
@@ -770,7 +770,7 @@ details[open] > .panel-summary::after { content: "−"; }
   .user-row-actions { grid-column: 1 / 3; justify-content: flex-end; }
   .user-row:has(.protected-badge) .user-row-actions { grid-column: 3; grid-row: 2; }
   .icon-btn { width: 44px; height: 44px; }
-  .role-dialog { width: calc(100vw - 16px); }
+  .user-edit-dialog.role-dialog { width: calc(100vw - 16px); }
   .status-switch { min-height: 44px; padding: 8px 8px; }
   .permission-option, .permission-select-all { min-height: 44px; }
   .user-edit-card { padding: 18px; }

@@ -196,6 +196,7 @@
     loading.textContent = "Loading permissions…";
     builder.appendChild(loading);
     summary.textContent = "";
+    saveButton.disabled = true;
     loadCatalog(form.dataset.permissionsUrl).then(function (modules) {
       if (sequence !== openSequence) return;
       builder.textContent = "";
@@ -206,9 +207,11 @@
       });
       builder.appendChild(list);
       updateBuilderSummary();
+      saveButton.disabled = false;
     }).catch(function () {
+      catalogPromise = null;
       if (sequence !== openSequence) return;
-      builder.textContent = "Could not load permissions. Refresh and try again.";
+      builder.textContent = "Could not load permissions. Close and reopen to try again.";
       builder.classList.add("permission-builder-error");
     });
     if (typeof dialog.showModal === "function") dialog.showModal();

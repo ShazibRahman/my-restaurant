@@ -126,6 +126,10 @@ class RoleRoutesTests(unittest.TestCase):
         self.assertNotIn(f'action="/admin/roles/{role_id}/delete"', assigned_page)
         self.assertIn("Assigned to 1 user", assigned_page)
         self.assertIn('aria-label="Cannot delete Floor — assigned to 1 user"', assigned_page)
+        self.assertIn(
+            'class="sr-only">Cannot delete Floor — assigned to 1 user. Reassign before deleting.</span>',
+            assigned_page,
+        )
 
     def test_roles_js_uses_shared_dialog_and_compact_permission_builder(self):
         from tests.test_app import STATIC_DIR
@@ -147,6 +151,37 @@ class RoleRoutesTests(unittest.TestCase):
             ".role-dialog .role-form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0; }",
             css,
         )
+
+    def test_roles_js_retries_catalog_and_guards_loading_save(self):
+        from tests.test_app import STATIC_DIR
+
+        js = (STATIC_DIR / "roles.js").read_text()
+        loading_call = "loadCatalog(form.dataset.permissionsUrl)"
+        self.assertLess(js.index("saveButton.disabled = true;"), js.index(loading_call))
+        then_block = js.split(
+            "loadCatalog(form.dataset.permissionsUrl).then(function (modules) {", 1
+        )[1].split("}).catch(function () {", 1)[0]
+        self.assertGreater(
+            then_block.index("saveButton.disabled = false;"),
+            then_block.index("updateBuilderSummary();"),
+        )
+        catch_block = js.split("}).catch(function () {", 1)[1]
+        self.assertTrue(catch_block.lstrip().startswith("catalogPromise = null;"))
+        self.assertLess(
+            catch_block.index("catalogPromise = null;"),
+            catch_block.index("if (sequence !== openSequence) return;"),
+        )
+        self.assertIn("Close and reopen to try again.", catch_block)
+
+    def test_mobile_role_dialog_selector_matches_base_specificity(self):
+        from tests.test_app import STATIC_DIR
+
+        css = (STATIC_DIR / "style.css").read_text()
+        mobile = css.split("@media (max-width: 700px) {", 1)[1]
+        self.assertIn(".user-edit-dialog.role-dialog { max-height: 92vh; }", mobile)
+        self.assertIn(".user-edit-dialog.role-dialog { width: calc(100vw - 16px); }", mobile)
+        self.assertNotIn("\n  .role-dialog { max-height: 92vh; }", mobile)
+        self.assertNotIn("\n  .role-dialog { width: calc(100vw - 16px); }", mobile)
 
     def test_permissions_catalog_api_is_super_admin_only(self):
         response = self.client.get("/admin/roles/permissions")

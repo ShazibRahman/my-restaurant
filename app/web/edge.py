@@ -29,7 +29,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
 
     img_src = " ".join(["'self'", "data:", *s3_origins])
 
-    def _security_headers(response):
+    def _security_headers(response, *, cache_control=None):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
@@ -41,11 +41,15 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
             f"script-src 'self'; connect-src 'self'; form-action 'self'; "
             "frame-ancestors 'none'; base-uri 'self'",
         )
+        if cache_control:
+            response.headers.setdefault("Cache-Control", cache_control)
         return response
 
     @app.middleware("http")
     async def limit_and_headers(request: Request, call_next):
         path = request.url.path
+        exempt = path.startswith(("/static/", "/uploads/"))
+        cache_control = None if exempt else "no-store"
         content_length = request.headers.get("content-length")
         if content_length is not None:
             too_large = content_length.isdigit() and int(content_length) > MAX_REQUEST_BODY_BYTES
@@ -55,10 +59,13 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     request.client.host if request.client else "unknown",
                     request.method, path, content_length,
                 )
-                return _security_headers(PlainTextResponse("Request body too large.", status_code=413))
+                return _security_headers(
+                    PlainTextResponse("Request body too large.", status_code=413),
+                    cache_control=cache_control,
+                )
         client_ip = request.client.host if request.client else "unknown"
         bot_blocker = getattr(request.app.state, "bot_blocker", None)
-        if bot_blocker is not None:
+        if bot_blocker is not None and not exempt:
             blocked_for = bot_blocker.blocked_for(client_ip)
             if blocked_for:
                 logger.warning(
@@ -69,8 +76,8 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     "Too many requests — please wait a moment and try again.",
                     status_code=429,
                     headers={"Retry-After": str(blocked_for)},
-                ))
-        if not (path.startswith("/static/") or path.startswith("/uploads/")):
+                ), cache_control=cache_control)
+        if not exempt:
             retry_after = request.app.state.request_limiter.check(
                 client_ip, is_write=request.method not in ("GET", "HEAD", "OPTIONS")
             )
@@ -83,7 +90,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     "Too many requests — please wait a moment and try again.",
                     status_code=429,
                     headers={"Retry-After": str(retry_after)},
-                ))
+                ), cache_control=cache_control)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin") or request.headers.get("referer")
             if origin:
@@ -99,9 +106,12 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                         "%s - csrf_blocked method=%s path=%r origin=%r",
                         client_ip, request.method, path, origin_netloc,
                     )
-                    return _security_headers(PlainTextResponse("Cross-site request blocked.", status_code=403))
+                    return _security_headers(
+                        PlainTextResponse("Cross-site request blocked.", status_code=403),
+                        cache_control=cache_control,
+                    )
         response = await call_next(request)
-        if response.status_code == 404 and bot_blocker is not None:
+        if response.status_code == 404 and bot_blocker is not None and not exempt:
             retry_after = bot_blocker.record_404(client_ip, path)
             if retry_after:
                 logger.warning(
@@ -112,10 +122,10 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     "Too many requests — please wait a moment and try again.",
                     status_code=429,
                     headers={"Retry-After": str(retry_after)},
-                ))
+                ), cache_control=cache_control)
         if path.startswith("/static/") and path.endswith((".js", ".css")):
             response.headers["Cache-Control"] = "no-cache"
-        return _security_headers(response)
+        return _security_headers(response, cache_control=cache_control)
 
     def _error_page(request: Request, status_code: int, message: str):
         return render(request, "error.html", {"message": message}, status_code=status_code)

@@ -48,6 +48,7 @@
               aria-label="Cannot delete {{ role.name }} — assigned to {{ role.assigned_users }} user{{ '' if role.assigned_users == 1 else 's' }}">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
       </button>
+      <span class="sr-only">Cannot delete {{ role.name }} — assigned to {{ role.assigned_users }} user{{ '' if role.assigned_users == 1 else 's' }}. Reassign before deleting.</span>
       {% endif %}
     </div>
   </div>
