@@ -29,6 +29,17 @@ router = APIRouter()
 logger = logging.getLogger("restaurant.orders")
 
 
+def _order_modify_rate_limit(request: Request, sess, table):
+    config = request.app.state.rate_limit_config
+    retry_after = request.app.state.rate_limiter.check(
+        (config.order_modify_session, f"cust:{sess.sid}"),
+        (config.order_modify_table, f"table:{table.id}:{table.generation}"),
+    )
+    if not retry_after:
+        return None
+    return rate_limit_response(request, retry_after, policy="order_modify")
+
+
 @router.get("/")
 def landing(request: Request, tables: TableSvc, orders: OrderSvc):
     sess = customer_session(request)
@@ -146,13 +157,9 @@ def download_receipt(request: Request, order_id: int, tables: TableSvc, orders: 
 def update_order_items(request: Request, order_id: int, tables: TableSvc, orders: OrderSvc,
                        form: dict = Depends(form_dict)):
     sess, table = require_customer(request, tables)
-    config = request.app.state.rate_limit_config
-    retry_after = request.app.state.rate_limiter.check(
-        (config.order_modify_session, f"cust:{sess.sid}"),
-        (config.order_modify_table, f"table:{table.id}:{table.generation}"),
-    )
-    if retry_after:
-        return rate_limit_response(request, retry_after, policy="order_modify")
+    limited = _order_modify_rate_limit(request, sess, table)
+    if limited:
+        return limited
 
     def parse():
         return ItemsUpdateIn(items=form)
@@ -173,13 +180,9 @@ def update_order_items(request: Request, order_id: int, tables: TableSvc, orders
 def delete_order_item(request: Request, order_id: int, item_id: int, tables: TableSvc, orders: OrderSvc,
                       version: str | None = Form(None)):
     sess, table = require_customer(request, tables)
-    config = request.app.state.rate_limit_config
-    retry_after = request.app.state.rate_limiter.check(
-        (config.order_modify_session, f"cust:{sess.sid}"),
-        (config.order_modify_table, f"table:{table.id}:{table.generation}"),
-    )
-    if retry_after:
-        return rate_limit_response(request, retry_after, policy="order_modify")
+    limited = _order_modify_rate_limit(request, sess, table)
+    if limited:
+        return limited
 
     def action(_data):
         orders.customer_delete_order_item(

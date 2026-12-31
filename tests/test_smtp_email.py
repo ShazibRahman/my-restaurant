@@ -21,7 +21,7 @@ class SmtpEmailSenderTests(unittest.TestCase):
         smtp_cls.assert_called_once()
         args, kwargs = smtp_cls.call_args
         self.assertEqual(args[:2], ("smtp.example.com", 587))
-        self.assertEqual(kwargs["timeout"], 10)
+        self.assertEqual(kwargs["timeout"], 20)
         self.assertEqual(client.ehlo.call_count, 2)
         client.starttls.assert_called_once()
         client.login.assert_called_once_with("user", "secret")
@@ -83,6 +83,7 @@ class SmtpEmailSenderTests(unittest.TestCase):
             self.assertIsNone(build_email_sender_from_env())
         env["SMTP_PORT"] = "587"
         env["SMTP_USE_SSL"] = "true"
+        env["SMTP_TIMEOUT_SECONDS"] = "45"
         env["EMAIL_CATEGORY_HEADER"] = "X-MT-Category"
         env["EMAIL_CATEGORY"] = "Password Reset"
         with mock.patch.dict("os.environ", env, clear=True):
@@ -93,3 +94,4 @@ class SmtpEmailSenderTests(unittest.TestCase):
             self.assertEqual(sender.from_name, "My Restaurant")
             self.assertEqual(sender.category_header, "X-MT-Category")
             self.assertEqual(sender.category, "Password Reset")
+            self.assertEqual(sender.timeout, 45)

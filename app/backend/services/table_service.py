@@ -87,59 +87,63 @@ class TableService:
     def _current_sitting_orders(self, table: DiningTable) -> list:
         return self.orders.list_for_table_generation(table.id, table.generation, limit=None)
 
+    def _grouped_orders(self, tables: list[DiningTable]) -> dict[int, list]:
+        current_orders = self.orders.list_for_table_generations(
+            [(table.id, table.generation) for table in tables]
+        )
+        grouped: dict[int, list] = {}
+        for order in current_orders:
+            grouped.setdefault(order.table_id, []).append(order)
+        return grouped
+
+    def _read_current(
+        self,
+        load_table: Callable[[], DiningTable | None],
+        *,
+        expected_generation: int | None = None,
+    ) -> TableOut | None:
+        with self.session.begin():
+            table = load_table()
+            if table is None:
+                return None
+            orders = self._current_sitting_orders(table)
+            if not should_release_if_idle(table, orders, self._now()):
+                if expected_generation is not None and table.generation != expected_generation:
+                    return None
+                return table_snapshot(table, orders)
+        with immediate_begin(self.session):
+            table = load_table()
+            if table is None:
+                return None
+            result = current_table_out(table, self._current_sitting_orders(table), self._now())
+            if expected_generation is not None and table.generation != expected_generation:
+                return None
+            return result
+
     def list_tables(self) -> list[TableOut]:
         with self.session.begin():
             tables = self.tables.list_tables()
-            current_orders = self.orders.list_for_table_generations([(t.id, t.generation) for t in tables])
-            grouped: dict[int, list] = {}
-            for order in current_orders:
-                grouped.setdefault(order.table_id, []).append(order)
+            grouped = self._grouped_orders(tables)
             now = self._now()
             if not any(should_release_if_idle(t, grouped.get(t.id, []), now) for t in tables):
                 return [table_snapshot(t, grouped.get(t.id, [])) for t in tables]
         with immediate_begin(self.session):
             tables = self.tables.list_tables()
-            current_orders = self.orders.list_for_table_generations([(t.id, t.generation) for t in tables])
-            grouped = {}
-            for order in current_orders:
-                grouped.setdefault(order.table_id, []).append(order)
+            grouped = self._grouped_orders(tables)
             now = self._now()
             return [current_table_out(table, grouped.get(table.id, []), now) for table in tables]
 
     def get_by_token(self, token: str) -> TableOut | None:
         if not isinstance(token, str) or not token:
             return None
-        with self.session.begin():
-            table = self.tables.get_by_token(token)
-            if table is None:
-                return None
-            orders = self._current_sitting_orders(table)
-            if not should_release_if_idle(table, orders, self._now()):
-                return table_snapshot(table, orders)
-        with immediate_begin(self.session):
-            table = self.tables.get_by_token(token)
-            if table is None:
-                return None
-            return current_table_out(table, self._current_sitting_orders(table), self._now())
+        return self._read_current(lambda: self.tables.get_by_token(token))
 
     def get_current(self, table_id: int, generation: int) -> TableOut | None:
         if not is_valid_id(table_id) or not is_valid_id(generation):
             return None
-        with self.session.begin():
-            table = self.tables.get_table(table_id)
-            if table is None:
-                return None
-            orders = self._current_sitting_orders(table)
-            if not should_release_if_idle(table, orders, self._now()):
-                return table_snapshot(table, orders) if table.generation == generation else None
-        with immediate_begin(self.session):
-            table = self.tables.get_table(table_id)
-            if table is None:
-                return None
-            result = current_table_out(table, self._current_sitting_orders(table), self._now())
-            if table.generation != generation:
-                return None
-            return result
+        return self._read_current(
+            lambda: self.tables.get_table(table_id), expected_generation=generation,
+        )
 
     @staticmethod
     def _require_generation(table: DiningTable, expected_generation: int | None) -> None:

@@ -200,6 +200,8 @@
     document.querySelectorAll('[data-category-block]').forEach(block => {
       const visible = Array.from(block.querySelectorAll('[data-menu-item]')).some(c => !c.hidden);
       block.hidden = !visible;
+      const link = document.querySelector('.cat-nav a[href="#' + block.id + '"]');
+      if (link) link.hidden = block.hidden;
     });
   }
   try { vegToggle.checked = localStorage.getItem('vegOnly') === '1'; } catch (e) {}

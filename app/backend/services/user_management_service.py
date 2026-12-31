@@ -13,7 +13,7 @@ from ..repositories import (
     RoleRepository,
 )
 from ..schemas import AdminUserOut, RoleOut, StaffUserIn, StaffUserOut
-from .account_token_service import AccountTokenService
+from .account_token_service import AccountTokenService, purpose_for_password_state
 from .audit_service import AuditService
 from .authorization_service import AuthorizationService
 
@@ -30,11 +30,11 @@ class UserManagementService:
         self.authz = AuthorizationService(session)
 
     @staticmethod
-    def _cooldown_key(user_id: int) -> str:
+    def email_cooldown_key(user_id: int) -> str:
         return f"account-email:{user_id}"
 
     def _start_email_cooldown(self, user_id: int) -> None:
-        remaining = self.email_cooldown.try_start(self._cooldown_key(user_id))
+        remaining = self.email_cooldown.try_start(self.email_cooldown_key(user_id))
         if remaining:
             if remaining >= 60:
                 wait = f"{max(1, (remaining + 59) // 60)} minute(s)"
@@ -45,7 +45,7 @@ class UserManagementService:
             )
 
     def _clear_email_cooldown(self, user_id: int) -> None:
-        self.email_cooldown.clear(self._cooldown_key(user_id))
+        self.email_cooldown.clear(self.email_cooldown_key(user_id))
 
     @staticmethod
     def _auth_dto(user: AdminUser) -> AdminUserOut:
@@ -242,7 +242,7 @@ class UserManagementService:
                     raise DomainValidationError("Email is not configured; cannot send password link.")
                 self._start_email_cooldown(target.id)
                 started = True
-                purpose = "activation" if target.password_initialized_at is None else "reset"
+                purpose = purpose_for_password_state(target.password_initialized_at)
                 raw_token = self.token_service.issue(target, purpose)
                 AuditService(self.session).record(
                     actor, "user_password_reset_issued", "admin_user", target.id,

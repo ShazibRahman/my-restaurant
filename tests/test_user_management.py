@@ -56,6 +56,9 @@ class UserManagementServiceTests(unittest.TestCase):
     def _role(self, name, permissions):
         return self.roles.create_role(self.super, RoleIn(name=name, permissions=permissions))
 
+    def test_account_email_cooldown_key_is_owned_by_user_management(self):
+        self.assertEqual(UserManagementService.email_cooldown_key(42), "account-email:42")
+
     def test_create_enable_setup_login_disable_delete(self):
         role = self._role("Floor", ["orders:view"])
         created = self.users.create_user(

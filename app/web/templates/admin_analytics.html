@@ -106,27 +106,29 @@
       <h2>{{ a.month_label }}</h2>
       <a class="btn btn-outline btn-sm" href="{{ admin_base }}/analytics?month={{ a.next_month }}" aria-label="Next month">→</a>
     </div>
-    <div class="cal-grid cal-weekdays">
-      <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
-    </div>
-    <div class="cal-grid cal-body">
-      {% for week in a.calendar_weeks %}
-        {% for cell in week %}
-          {% if cell is none %}
-          <div class="cal-cell empty"></div>
-          {% else %}
-          <a class="cal-cell {{ 'selected' if cell.is_selected else '' }} {{ 'today' if cell.is_today else '' }} {{ 'has-sales' if cell.earnings_cents > 0 else '' }}"
-             href="{{ admin_base }}/analytics?date={{ cell.date_iso }}&month={{ a.month }}"
-             title="{{ cell.date_iso }} · {{ cell.orders_count }} served order{{ '' if cell.orders_count == 1 else 's' }}">
-            <span class="cal-day">{{ cell.day }}{% if cell.is_today %}<span class="cal-today-tag">Today</span>{% endif %}</span>
-            {% if cell.orders_count > 0 %}
-            <span class="cal-earn">{{ currency_symbol }}{{ cell.earnings_cents | money }}</span>
-            <span class="cal-orders">{{ cell.orders_count }} order{{ '' if cell.orders_count == 1 else 's' }}</span>
+    <div class="cal-scroll">
+      <div class="cal-grid cal-weekdays">
+        <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+      </div>
+      <div class="cal-grid cal-body">
+        {% for week in a.calendar_weeks %}
+          {% for cell in week %}
+            {% if cell is none %}
+            <div class="cal-cell empty"></div>
+            {% else %}
+            <a class="cal-cell {{ 'selected' if cell.is_selected else '' }} {{ 'today' if cell.is_today else '' }} {{ 'has-sales' if cell.earnings_cents > 0 else '' }}"
+               href="{{ admin_base }}/analytics?date={{ cell.date_iso }}&month={{ a.month }}"
+               title="{{ cell.date_iso }} · {{ cell.orders_count }} served order{{ '' if cell.orders_count == 1 else 's' }}">
+              <span class="cal-day">{{ cell.day }}{% if cell.is_today %}<span class="cal-today-tag">Today</span>{% endif %}</span>
+              {% if cell.orders_count > 0 %}
+              <span class="cal-earn">{{ currency_symbol }}{{ cell.earnings_cents | money }}</span>
+              <span class="cal-orders">{{ cell.orders_count }} order{{ '' if cell.orders_count == 1 else 's' }}</span>
+              {% endif %}
+            </a>
             {% endif %}
-          </a>
-          {% endif %}
+          {% endfor %}
         {% endfor %}
-      {% endfor %}
+      </div>
     </div>
   </section>
 

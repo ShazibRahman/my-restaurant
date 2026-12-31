@@ -13,6 +13,11 @@ from app.backend.exceptions import DomainValidationError
 from app.backend.models import AdminPasswordReset, AdminUser, AuditLog
 from app.backend.repositories import AdminUserRepository
 from app.backend.services import AccountTokenService, AdminAuthService
+from app.backend.services.account_token_service import (
+    PURPOSE_ACTIVATION,
+    PURPOSE_RESET,
+    purpose_for_password_state,
+)
 
 
 class AccountTokenConfigTests(unittest.TestCase):
@@ -114,6 +119,10 @@ class AccountTokenServiceTests(unittest.TestCase):
             self.assertEqual(audit.client_ip, "1.2.3.4")
         self.assertIsNone(self.auth.start_session("owner@example.com", "oldpass123"))
         self.assertIsNotNone(self.auth.start_session("owner@example.com", "newpass123"))
+
+    def test_password_state_selects_account_email_purpose(self):
+        self.assertEqual(purpose_for_password_state(None), PURPOSE_ACTIVATION)
+        self.assertEqual(purpose_for_password_state(1000), PURPOSE_RESET)
 
     def test_issue_is_transaction_neutral_and_set_password_revalidates_state(self):
         staff_id = self._create_staff()

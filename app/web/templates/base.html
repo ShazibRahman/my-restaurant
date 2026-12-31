@@ -9,7 +9,10 @@
   <script src="/static/money.js"></script>
 </head>
 <body>
-  {% block body %}{% endblock %}
+  <a class="skip-link" href="#customer-main">Skip to content</a>
+  <main id="customer-main">
+    {% block body %}{% endblock %}
+  </main>
   {% include "_confirm_dialog.html" %}
   <script src="/static/confirm.js"></script>
 </body>

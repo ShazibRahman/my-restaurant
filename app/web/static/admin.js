@@ -3,6 +3,7 @@
     const sidebar = document.getElementById("admin-sidebar");
     const collapseBtn = document.getElementById("sidebar-toggle");
     const openBtn = document.getElementById("sidebar-open");
+    const closeBtn = document.getElementById("sidebar-close");
     const overlay = document.getElementById("sidebar-overlay");
     if (sidebar) {
       try {
@@ -34,6 +35,7 @@
           openBtn.setAttribute("aria-expanded", body.classList.contains("sidebar-open") ? "true" : "false");
         });
       }
+      if (closeBtn) closeBtn.addEventListener("click", closeMobile);
       if (overlay) overlay.addEventListener("click", closeMobile);
       document.addEventListener("keydown", function (event) {
         if (event.key === "Escape" && body.classList.contains("sidebar-open")) closeMobile();
