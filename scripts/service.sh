@@ -24,14 +24,51 @@ PY
   printf '%s' "${FORWARDED_ALLOW_IPS:-${from_file:-127.0.0.1}}"
 }
 
+resolve_env_value() {
+  local name="$1" env_file="${2:-$ROOT/.env}" from_file=""
+  if [ -n "${!name+x}" ]; then
+    printf '%s' "${!name}"
+    return 0
+  fi
+  if [ -f "$env_file" ]; then
+    from_file="$("$ROOT/.venv/bin/python" - "$env_file" "$name" <<'PY'
+import sys
+from dotenv import dotenv_values
+value = dotenv_values(sys.argv[1]).get(sys.argv[2])
+print("" if value is None else str(value).strip())
+PY
+)" || from_file=""
+  fi
+  printf '%s' "$from_file"
+}
+
+trim_spaces() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+resolve_workers() {
+  local env_file="${1:-$ROOT/.env}" raw backend
+  raw="$(trim_spaces "$(resolve_env_value UVICORN_WORKERS "$env_file")")"
+  raw="${raw:-1}"
+  if [[ ! "$raw" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Invalid UVICORN_WORKERS: must be a positive integer." >&2
+    return 1
+  fi
+  backend="$(trim_spaces "$(resolve_env_value RATE_LIMIT_BACKEND "$env_file")")"
+  backend="$(printf '%s' "$backend" | tr '[:upper:]' '[:lower:]')"
+  backend="${backend:-memory}"
+  if (( raw > 1 )) && [[ "$backend" != "redis" ]]; then
+    echo "UVICORN_WORKERS > 1 requires RATE_LIMIT_BACKEND=redis." >&2
+    return 1
+  fi
+  printf '%s' "$raw"
+}
+
 resolve_proxy_ips >/dev/null
 PROXY_IPS="${FORWARDED_ALLOW_IPS:-127.0.0.1}"
-CMD=(
-  "$ROOT/.venv/bin/uvicorn" main:app
-  --host 0.0.0.0 --port 8765 --workers 1
-  --no-access-log
-  --proxy-headers --forwarded-allow-ips="$PROXY_IPS"
-)
 
 process_cmdline() {
   local pid="${1:-}"
@@ -106,6 +143,14 @@ running_pid() {
 }
 
 start() {
+  local workers
+  workers="$(resolve_workers)" || return 1
+  local -a CMD=(
+    "$ROOT/.venv/bin/uvicorn" main:app
+    --host 0.0.0.0 --port 8765 --workers "$workers"
+    --no-access-log
+    --proxy-headers --forwarded-allow-ips="$PROXY_IPS"
+  )
   mkdir -p "$LOG_DIR"
   local pid
   if pid="$(running_pid)"; then

@@ -18,6 +18,12 @@ from app.main import create_app
 SECRET = b"0123456789abcdef0123456789abcdef"
 
 
+def reset_redis_client():
+    from app.backend.config.redis_client import RedisClient
+
+    RedisClient.reset()
+
+
 def make_app(tmpdir: str, **overrides):
     params = dict(
         db_path=Path(tmpdir) / "test.db",

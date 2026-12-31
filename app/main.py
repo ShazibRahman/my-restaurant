@@ -1,6 +1,7 @@
 """Composition root: wires backend database/services into the FastAPI web layer."""
 
 import logging
+from functools import wraps
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -13,16 +14,26 @@ from .backend.config.image_cleanup import image_cleanup_grace_seconds
 from .backend.config.paths import resolve_db_path, resolve_upload_dir
 from .backend.config.public_url import resolve_public_base_url, valid_public_base_url
 from .backend.config.rate_limit import RateLimitConfig
+from .backend.config.rate_limit_backend import RateLimitBackendConfig
+from .backend.config.redis import RedisConfig
+from .backend.config.redis_client import RedisClient
+from .backend.config.redis_client_error import RedisClientConflictError
 from .backend.config.s3 import build_s3_image_service
 from .backend.config.timezone import restaurant_timezone
 from .backend.config.secret import resolve_secret_key
 from .backend.database import Database
 from .backend.emailing import build_email_sender_from_env
 from .backend.jobs import JOBS
-from .backend.locks import build_job_lock_from_env
+from .backend.locks import build_job_lock
+from .backend.locks.job_lock_config import JobLockConfig
 from .backend.media import ImageStore
 from .backend.scheduler import Scheduler
 from .backend.security import BotBlocker, InMemoryResetCooldown, LoginThrottle, RateLimiter, RequestLimiter
+from .backend.security.redis_bot_blocker import RedisBotBlocker
+from .backend.security.redis_fixed_window_store import RedisFixedWindowStore
+from .backend.security.redis_key_hasher import RedisKeyHasher
+from .backend.security.redis_login_throttle_store import RedisLoginThrottleStore
+from .backend.security.redis_reset_cooldown import RedisResetCooldown
 from .backend.services import AdminAuthService, NotificationService
 from .backend.services.admin_path_policy import AdminPathPolicy, router_prefixes
 from .web.rendering import STATIC_DIR, templates_for
@@ -45,6 +56,21 @@ logger = logging.getLogger("restaurant")
 _UNSET = object()
 
 
+def _release_redis_on_startup_failure(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        before = RedisClient.reference_count()
+        try:
+            return fn(*args, **kwargs)
+        except BaseException:
+            if RedisClient.reference_count() > before:
+                RedisClient.release()
+            raise
+
+    return wrapper
+
+
+@_release_redis_on_startup_failure
 def create_app(
     *,
     db_path: str | Path | None = None,
@@ -60,6 +86,24 @@ def create_app(
     rate_limit_config: RateLimitConfig | None = None,
 ) -> FastAPI:
     resolved_db = resolve_db_path(db_path)
+    job_lock_config = JobLockConfig.from_env(Path(resolved_db).resolve().parent)
+    rate_backend_config = RateLimitBackendConfig.from_env()
+    if job_lock_config.backend == "redis" and rate_backend_config.backend == "redis":
+        job_prefix = job_lock_config.redis_prefix
+        rate_prefix = rate_backend_config.redis_prefix
+        if job_prefix == rate_prefix or job_prefix.startswith(rate_prefix) or rate_prefix.startswith(job_prefix):
+            raise ValueError("JOB_LOCK_REDIS_PREFIX and RATE_LIMIT_REDIS_PREFIX must not overlap.")
+    redis_client = None
+    if job_lock_config.backend == "redis" or rate_backend_config.backend == "redis":
+        redis_config = RedisConfig.from_env()
+        try:
+            redis_client = RedisClient.acquire(redis_config.url)
+        except RedisClientConflictError:
+            raise ValueError("Redis connection configuration conflicts with an active client.") from None
+        try:
+            redis_client.ping()
+        except Exception:
+            raise RuntimeError("Redis is unavailable for the selected backend.") from None
     resolved_uploads = resolve_upload_dir(upload_dir)
     resolved_uploads.mkdir(parents=True, exist_ok=True)
     key = resolve_secret_key(secret_key, resolved_db)
@@ -73,36 +117,85 @@ def create_app(
     admin_config = AdminConfig.from_env(username=admin_username, password=admin_password)
     resolved_rate_limit = rate_limit_config or RateLimitConfig.from_env()
     app.state.rate_limit_config = resolved_rate_limit
-    app.state.rate_limiter = RateLimiter(max_entries=resolved_rate_limit.max_entries)
-    app.state.login_throttle = LoginThrottle(
-        max_attempts=resolved_rate_limit.failed_login_limit,
-        window_seconds=resolved_rate_limit.failed_login_window_seconds,
-        lock_seconds=resolved_rate_limit.failed_login_lock_seconds,
-    )
-    app.state.request_limiter = RequestLimiter(
-        limit=resolved_rate_limit.global_read_limit,
-        write_limit=resolved_rate_limit.global_write_limit,
-        window_seconds=resolved_rate_limit.global_window_seconds,
-    )
     bot_config = BotBlockerConfig.from_env()
-    app.state.bot_blocker = BotBlocker(
-        threshold=bot_config.threshold,
-        window_seconds=bot_config.window_seconds,
-        ban_seconds=bot_config.ban_seconds,
-    )
-    app.state.password_reset_limiter = RequestLimiter(limit=5, write_limit=5, window_seconds=900)
+    account_token_config = AccountTokenConfig.from_env()
+    app.state.account_token_config = account_token_config
+    if redis_client is not None:
+        app.state.redis_client = redis_client
+    if rate_backend_config.backend == "redis":
+        hasher = RedisKeyHasher(rate_backend_config.redis_prefix, key)
+        app.state.rate_limiter = RateLimiter(
+            max_entries=resolved_rate_limit.max_entries,
+            store=RedisFixedWindowStore(
+                redis_client, hasher, namespace="v1:rate",
+                max_entries=resolved_rate_limit.max_entries,
+            ),
+        )
+        app.state.login_throttle = LoginThrottle(
+            max_attempts=resolved_rate_limit.failed_login_limit,
+            window_seconds=resolved_rate_limit.failed_login_window_seconds,
+            lock_seconds=resolved_rate_limit.failed_login_lock_seconds,
+            store=RedisLoginThrottleStore(
+                redis_client, hasher, namespace="v1:login",
+                max_attempts=resolved_rate_limit.failed_login_limit,
+                window_seconds=resolved_rate_limit.failed_login_window_seconds,
+                lock_seconds=resolved_rate_limit.failed_login_lock_seconds,
+            ),
+        )
+        app.state.request_limiter = RequestLimiter(
+            limit=resolved_rate_limit.global_read_limit,
+            write_limit=resolved_rate_limit.global_write_limit,
+            window_seconds=resolved_rate_limit.global_window_seconds,
+            store=RedisFixedWindowStore(redis_client, hasher, namespace="v1:request:global"),
+        )
+        app.state.bot_blocker = RedisBotBlocker(
+            redis_client, hasher, namespace="v1:bot",
+            threshold=bot_config.threshold,
+            window_seconds=bot_config.window_seconds,
+            ban_seconds=bot_config.ban_seconds,
+        )
+        app.state.password_reset_limiter = RequestLimiter(
+            limit=5, write_limit=5, window_seconds=900,
+            store=RedisFixedWindowStore(redis_client, hasher, namespace="v1:request:password-reset"),
+        )
+        default_reset_cooldown = RedisResetCooldown(
+            redis_client, hasher, namespace="v1:cooldown:reset", ttl_seconds=120
+        )
+        default_account_cooldown = RedisResetCooldown(
+            redis_client, hasher, namespace="v1:cooldown:account-email",
+            ttl_seconds=account_token_config.email_cooldown_seconds,
+        )
+    else:
+        app.state.rate_limiter = RateLimiter(max_entries=resolved_rate_limit.max_entries)
+        app.state.login_throttle = LoginThrottle(
+            max_attempts=resolved_rate_limit.failed_login_limit,
+            window_seconds=resolved_rate_limit.failed_login_window_seconds,
+            lock_seconds=resolved_rate_limit.failed_login_lock_seconds,
+        )
+        app.state.request_limiter = RequestLimiter(
+            limit=resolved_rate_limit.global_read_limit,
+            write_limit=resolved_rate_limit.global_write_limit,
+            window_seconds=resolved_rate_limit.global_window_seconds,
+        )
+        app.state.bot_blocker = BotBlocker(
+            threshold=bot_config.threshold,
+            window_seconds=bot_config.window_seconds,
+            ban_seconds=bot_config.ban_seconds,
+        )
+        app.state.password_reset_limiter = RequestLimiter(limit=5, write_limit=5, window_seconds=900)
+        default_reset_cooldown = InMemoryResetCooldown(ttl_seconds=120)
+        default_account_cooldown = InMemoryResetCooldown(
+            ttl_seconds=account_token_config.email_cooldown_seconds
+        )
     app.state.reset_cooldown = (
-        InMemoryResetCooldown(ttl_seconds=120)
+        default_reset_cooldown
         if reset_cooldown is _UNSET or reset_cooldown is None
         else reset_cooldown
     )
     app.state.public_base_url = resolve_public_base_url(public_base_url)
     app.state.image_cleanup_grace_seconds = image_cleanup_grace_seconds()
     app.state.restaurant_timezone = restaurant_timezone()
-    app.state.account_token_config = AccountTokenConfig.from_env()
-    app.state.account_email_cooldown = InMemoryResetCooldown(
-        ttl_seconds=app.state.account_token_config.email_cooldown_seconds
-    )
+    app.state.account_email_cooldown = default_account_cooldown
     resolved_email_sender = build_email_sender_from_env() if email_sender is _UNSET else email_sender
     if resolved_email_sender is not None and not valid_public_base_url(app.state.public_base_url):
         logger.warning("email_disabled reason=invalid_public_base_url")
@@ -114,12 +207,14 @@ def create_app(
     app.state.database.init_schema()
     app.router.add_event_handler("shutdown", lambda: app.state.database.dispose())
     app.state.session_factory = app.state.database.session_factory
-    app.state.job_lock = build_job_lock_from_env(Path(resolved_db).resolve().parent)
+    app.state.job_lock = build_job_lock(job_lock_config, redis_client=redis_client)
     scheduler = Scheduler(
         app, jobs=JOBS, lock=app.state.job_lock, tz=app.state.restaurant_timezone,
     )
     app.state.scheduler = scheduler
     app.router.add_event_handler("shutdown", scheduler.stop)
+    if redis_client is not None:
+        app.router.add_event_handler("shutdown", RedisClient.release)
     admin_path_policy = AdminPathPolicy(
         app.state.database,
         resolved_uploads,

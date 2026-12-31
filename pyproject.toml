@@ -8,9 +8,9 @@ dependencies = [
     "croniter>=8.0.1",
     "fastapi[standard]>=0.168.4",
     "pillow>=13.0.0",
-    "pymemcache>=4.0.0",
     "python-dotenv>=1.2.4",
     "qrcode>=8.3.1",
+    "redis>=8.2.1",
     "reportlab>=5.2.0",
     "sqlalchemy>=2.1.10",
 ]

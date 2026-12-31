@@ -49,5 +49,11 @@ def deliver_account_email(app, to: str, raw_token: str, purpose: str,
             )
         if cooldown_key is not None:
             cooldown_state = cooldown if cooldown is not None else app.state.reset_cooldown
-            cooldown_state.clear(cooldown_key)
-            logger.info("%s_cooldown_cleared to=%r purpose=%s", prefix, to, purpose)
+            try:
+                cooldown_state.clear(cooldown_key)
+                logger.info("%s_cooldown_cleared to=%r purpose=%s", prefix, to, purpose)
+            except Exception as exc:
+                logger.error(
+                    "%s_cooldown_clear_failed to=%r purpose=%s error_type=%s",
+                    prefix, to, purpose, type(exc).__name__,
+                )

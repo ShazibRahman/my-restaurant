@@ -1,5 +1,6 @@
 """Delegated staff account lifecycle with strict escalation guards."""
 
+import logging
 import time
 
 from sqlalchemy.orm import Session
@@ -17,6 +18,8 @@ from ..schemas import AdminUserOut, RoleOut, StaffUserIn, StaffUserOut
 from .account_token_service import AccountTokenService, purpose_for_password_state
 from .audit_service import AuditService
 from .authorization_service import AuthorizationService
+
+logger = logging.getLogger("restaurant.users")
 
 
 class UserManagementService:
@@ -47,7 +50,13 @@ class UserManagementService:
             )
 
     def _clear_email_cooldown(self, user_id: int) -> None:
-        self.email_cooldown.clear(self.email_cooldown_key(user_id))
+        try:
+            self.email_cooldown.clear(self.email_cooldown_key(user_id))
+        except Exception as exc:
+            logger.error(
+                "account_email_cooldown_clear_failed user_id=%s error_type=%s",
+                user_id, type(exc).__name__,
+            )
 
     @staticmethod
     def _auth_dto(user: AdminUser) -> AdminUserOut:
