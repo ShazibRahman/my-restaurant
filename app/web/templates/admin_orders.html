@@ -24,7 +24,7 @@
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/reset-orderer">
         <input type="hidden" name="generation" value="{{ t.generation }}">
         <input type="hidden" name="return_to" value="{{ admin_base }}/orders">
-        <button class="btn btn-outline btn-sm" type="submit">Reset orderer</button>
+        <button class="btn btn-outline btn-sm" type="submit" {% if not t.orderer_locked %}disabled title="No active orderer to reset"{% endif %}>Reset orderer</button>
       </form>
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/close"
             data-confirm="Close {{ t.name }} for a new group? Current phones will need to scan the QR again."

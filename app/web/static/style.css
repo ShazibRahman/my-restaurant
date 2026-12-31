@@ -469,7 +469,8 @@ details[open] > .panel-summary::after { content: "−"; }
 
 /* ---------- Admin tables / QR / order edit ---------- */
 .table-list { padding: 4px 18px; }
-.table-row { display: grid; grid-template-columns: 1.2fr 1.4fr auto; gap: 14px; align-items: center; padding: 15px 0; border-bottom: 1px solid var(--line); }
+.table-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(220px, 1fr); gap: 14px; align-items: center; padding: 15px 0; border-bottom: 1px solid var(--line); }
+.table-status { text-align: center; }
 .table-row:last-child { border-bottom: 0; }
 .table-row h3 { font-size: 16px; }
 .table-row .sub { font-size: 11.5px; color: var(--ink-soft); margin-top: 3px; }
@@ -583,8 +584,11 @@ details[open] > .panel-summary::after { content: "−"; }
 .inline-form { display: inline-flex; margin: 0; }
 .icon-btn { width: 36px; height: 36px; display: inline-grid; place-items: center; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--ink-soft); cursor: pointer; transition: border-color var(--transition), color var(--transition), background var(--transition); }
 .icon-btn:hover { border-color: var(--accent); color: var(--accent-dark); background: var(--accent-wash); }
+.icon-btn:disabled, .icon-btn[aria-disabled="true"] { opacity: .48; cursor: not-allowed; }
+.icon-btn:disabled:hover { border-color: var(--line-strong); color: var(--ink-soft); background: var(--surface); }
 .icon-btn-danger { color: var(--red); }
 .icon-btn-danger:hover { border-color: #d79f99; color: #8c1b15; background: var(--red-wash); }
+.icon-btn-danger:disabled:hover { border-color: var(--line-strong); color: var(--red); background: var(--surface); }
 .status-switch { display: inline-flex; align-items: center; gap: 7px; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: 11.5px; font-weight: 650; color: var(--ink-soft); }
 .status-switch:hover { background: var(--surface-soft); }
 .status-switch-track { position: relative; width: 36px; height: 21px; border-radius: 999px; border: 1px solid #e0b7b3; background: var(--red-wash); transition: background var(--transition), border-color var(--transition); }
@@ -594,6 +598,7 @@ details[open] > .panel-summary::after { content: "−"; }
 .status-switch.is-on .status-switch-label { color: var(--green); }
 .status-switch:not(.is-on) .status-switch-label { color: var(--red); }
 .status-switch.is-disabled { opacity: .58; cursor: not-allowed; }
+.status-switch.is-disabled:hover { background: transparent; }
 .protected-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 650; color: var(--ink-soft); padding: 5px 8px; border-radius: 8px; background: var(--surface-soft); border: 1px solid var(--line); }
 .user-edit-dialog { width: min(620px, calc(100vw - 28px)); padding: 0; border: 0; border-radius: 18px; background: var(--paper); color: var(--ink); box-shadow: var(--shadow-lg); }
 .user-edit-dialog:not([open]) { display: none; }
@@ -816,6 +821,7 @@ details[open] > .panel-summary::after { content: "−"; }
   .role-dialog-actions { flex-direction: column; }
   .role-dialog-actions .btn { width: 100%; }
   .table-row { grid-template-columns: 1fr; }
+  .table-status { text-align: left; }
   .table-actions { justify-content: flex-start; }
   .recent-row { grid-template-columns: 54px minmax(0, 1fr) auto; }
   .recent-row .status-col { display: none; }

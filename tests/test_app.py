@@ -851,6 +851,47 @@ class AdminAppTests(HttpBase):
             from app.backend.services import OrderService
             self.assertEqual(OrderService(s).get_admin_order(1).status, "preparing")
 
+    def test_table_actions_stay_visible_and_disable_when_unavailable(self):
+        admin = self.admin()
+        table_id = self.ids["table_id"]
+        reset_url = f"/admin/tables/{table_id}/reset-orderer"
+        receipt_url = f"/admin/tables/{table_id}/receipt"
+
+        orders_page = admin.get("/admin/orders").text
+        tables_page = admin.get("/admin/tables").text
+        for path, page in (("/admin/orders", orders_page), ("/admin/tables", tables_page)):
+            self.assertIn(f'action="{reset_url}"', page, path)
+            self.assertIn('disabled title="No active orderer to reset">Reset orderer</button>', page, path)
+            self.assertIn(f"/admin/tables/{table_id}/close", page, path)
+        self.assertIn('disabled title="No billable orders to print">Print table receipt</button>', tables_page)
+        self.assertNotIn(receipt_url, tables_page)
+        self.assertIn(f"/admin/tables/{table_id}/rotate-qr", tables_page)
+
+        alice = self.scan()
+        alice.post("/orders", data={"cart": json.dumps({str(self.ids["coke"]): 1})}, follow_redirects=False)
+        orders_page = admin.get("/admin/orders").text
+        tables_page = admin.get("/admin/tables").text
+        for path, page in (("/admin/orders", orders_page), ("/admin/tables", tables_page)):
+            self.assertIn(f'action="{reset_url}"', page, path)
+            self.assertNotIn("No active orderer to reset", page, path)
+            self.assertIn("Orderer locked", page, path)
+        self.assertIn(f'href="{receipt_url}"', tables_page)
+        self.assertNotIn("No billable orders to print", tables_page)
+
+        r = admin.post(reset_url, data={"return_to": "/admin/orders"}, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        orders_page = admin.get("/admin/orders").text
+        tables_page = admin.get("/admin/tables").text
+        for path, page in (("/admin/orders", orders_page), ("/admin/tables", tables_page)):
+            self.assertIn(f'action="{reset_url}"', page, path)
+            self.assertIn('disabled title="No active orderer to reset">Reset orderer</button>', page, path)
+            self.assertIn(f"/admin/tables/{table_id}/close", page, path)
+        self.assertIn("Order #1", orders_page)
+        self.assertIn('<span class="pill stone">Open</span>', orders_page)
+        self.assertIn("No orderer yet", tables_page)
+        self.assertIn(f"/admin/tables/{table_id}/rotate-qr", tables_page)
+        self.assertIn(f'href="{receipt_url}"', tables_page)
+
     def test_return_to_open_redirect_blocked(self):
         admin = self.admin()
         for bad in ("https://evil.com", "//evil.com", "/admin/orders?next=https://evil.com", "javascript:alert(1)"):

@@ -36,18 +36,20 @@
       <h3>{{ t.name }}</h3>
       <div class="sub">Sitting #{{ t.generation }} · <span class="token-chip">{{ t.qr_token }}</span></div>
     </div>
-    <div>
+    <div class="table-status">
       <div><span class="pill {{ 'on' if t.orderer_locked else 'stone' }}">{{ 'Orderer locked' if t.orderer_locked else 'No orderer yet' }}</span></div>
       <div class="sub" style="margin-top: 4px;">Open orders: {{ t.open_order_count }} · Current bill {{ currency_symbol }}{{ t.active_total_cents | money }}</div>
     </div>
     <div class="table-actions">
       {% if t.has_billable_orders %}
       <a class="btn btn-outline btn-sm" href="{{ admin_base }}/tables/{{ t.id }}/receipt" target="_blank" rel="noopener">Print table receipt</a>
+      {% else %}
+      <button class="btn btn-outline btn-sm" type="button" disabled title="No billable orders to print">Print table receipt</button>
       {% endif %}
       {% if can('tables:edit') %}
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/reset-orderer">
         <input type="hidden" name="generation" value="{{ t.generation }}">
-        <button class="btn btn-outline btn-sm" type="submit">Reset orderer</button>
+        <button class="btn btn-outline btn-sm" type="submit" {% if not t.orderer_locked %}disabled title="No active orderer to reset"{% endif %}>Reset orderer</button>
       </form>
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/close"
             data-confirm="Close {{ t.name }} for a new group? Current phones will have to scan the QR again."

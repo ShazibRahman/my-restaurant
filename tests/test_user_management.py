@@ -303,7 +303,7 @@ class UserRoutesTests(unittest.TestCase):
         page = self.client.get("/admin/users").text
         self.assertRegex(page, r"No Role Staff[\s\S]{0,400}No role")
 
-    def test_email_disabled_hides_setup_enable_and_reset_controls(self):
+    def test_email_disabled_shows_disabled_setup_enable_and_reset_controls(self):
         self.app.state.email_sender = None
         pending = helpers.seed_staff(
             self.app, "pending@example.com", ["orders:view"], is_active=False,
@@ -319,8 +319,15 @@ class UserRoutesTests(unittest.TestCase):
         )
         page = self.client.get("/admin/users").text
         self.assertNotIn(f'/users/{pending["user_id"]}/enable', page)
+        self.assertIn('title="Configure email to enable this user"', page)
+        self.assertIn('aria-label="Cannot enable pending@example.com: configure email first"', page)
         self.assertIn(f'/users/{initialized_disabled["user_id"]}/enable', page)
         self.assertNotIn(f'/users/{active["user_id"]}/reset-password', page)
+        self.assertIn("Send password reset", page)
+        self.assertIn(
+            'title="Password reset email is unavailable — configure SMTP and PUBLIC_BASE_URL"',
+            page,
+        )
 
     def test_http_enable_cooldown_blocks_second_email(self):
         self.client.post("/admin/roles", data={

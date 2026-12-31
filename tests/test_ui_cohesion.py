@@ -41,6 +41,24 @@ class UiCohesionTests(unittest.TestCase):
         self.assertIn("The menu isn't available right now", menu)
         self.assertIn('title="{{ item.description }}"', menu)
 
+    def test_tables_rows_keep_status_column_aligned(self):
+        css = (STATIC / "style.css").read_text()
+        template = (TEMPLATES / "admin_tables.html").read_text()
+        self.assertIn(
+            "grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(220px, 1fr);",
+            css,
+        )
+        self.assertIn(".table-status { text-align: center; }", css)
+        self.assertIn(".table-status { text-align: left; }", css)
+        self.assertIn('class="table-status"', template)
+
+    def test_disabled_admin_controls_stay_styled(self):
+        css = (STATIC / "style.css").read_text()
+        self.assertIn('.icon-btn:disabled, .icon-btn[aria-disabled="true"]', css)
+        self.assertIn(".icon-btn:disabled:hover {", css)
+        self.assertIn(".icon-btn-danger:disabled:hover {", css)
+        self.assertIn(".status-switch.is-disabled:hover {", css)
+
     def test_mobile_drawer_close_and_veg_nav_sync(self):
         base = (TEMPLATES / "admin_base.html").read_text()
         self.assertIn('id="sidebar-close"', base)
