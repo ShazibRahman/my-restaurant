@@ -143,6 +143,23 @@ running_pid() {
 }
 
 start() {
+  local pid
+  if pid="$(running_pid)"; then
+    echo "my-restaurant already running (pid $pid)"
+    return 0
+  fi
+  if [ -f "$ROOT/pyproject.toml" ] && [ -f "$ROOT/uv.lock" ]; then
+    if ! command -v uv >/dev/null 2>&1; then
+      echo "uv is required on PATH to start the service (uv sync --frozen)." >&2
+      return 1
+    fi
+    if ! (cd "$ROOT" && uv sync --frozen); then
+      echo "dependency sync failed: uv sync --frozen" >&2
+      return 1
+    fi
+    resolve_proxy_ips >/dev/null
+    PROXY_IPS="${FORWARDED_ALLOW_IPS:-127.0.0.1}"
+  fi
   local workers
   workers="$(resolve_workers)" || return 1
   local -a CMD=(
@@ -152,11 +169,6 @@ start() {
     --proxy-headers --forwarded-allow-ips="$PROXY_IPS"
   )
   mkdir -p "$LOG_DIR"
-  local pid
-  if pid="$(running_pid)"; then
-    echo "my-restaurant already running (pid $pid)"
-    return 0
-  fi
   printf '%s forwarded_allow_ips=%s\n' "$(date "+%Y-%m-%d %H:%M:%S")" "$PROXY_IPS" >> "$STARTUP_LOG"
   if [ -z "${FORWARDED_ALLOW_IPS:-}" ]; then
     printf '%s warning: FORWARDED_ALLOW_IPS is unset; using %s. Set it to your reverse proxy IP.\n' \
