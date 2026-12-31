@@ -162,7 +162,7 @@ Logs rotate at midnight and files older than **15 days** are deleted automatical
 tail -f "data/logs/app-$(date +%F).log"
 ```
 
-Logging environment values (loaded from `.env`): `LOG_DIR` (required), `LOG_LEVEL` (default `INFO`), `LOG_RETENTION_DAYS` (default `15`).
+Logging environment values (loaded from `.env`): `LOG_DIR` (required), `LOG_LEVEL` (default `INFO`), `LOG_RETENTION_DAYS` (default `15`), `ACCESS_LOG_SKIP_URLS` (JSON list or comma-separated URLs/path suffixes; default `/orders/live`; success `<400` access logs for those URLs are suppressed, errors still logged — full URLs are reduced to their path suffix). SMTP connections use a 20-second default timeout (`SMTP_TIMEOUT_SECONDS` override).
 
 ### Scheduled image cleanup
 

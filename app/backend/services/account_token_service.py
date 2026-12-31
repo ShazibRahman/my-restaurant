@@ -21,6 +21,10 @@ PURPOSE_RESET = "reset"
 PURPOSES = (PURPOSE_ACTIVATION, PURPOSE_RESET)
 
 
+def purpose_for_password_state(password_initialized_at: int | None) -> str:
+    return PURPOSE_RESET if password_initialized_at is not None else PURPOSE_ACTIVATION
+
+
 class AccountTokenService:
     _hasher = PasswordHasher()
 

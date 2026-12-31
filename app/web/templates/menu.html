@@ -36,6 +36,10 @@
     {% endfor %}
   </nav>
 
+  {% if not (menu | selectattr('items') | list) %}
+  <div class="empty-state">The menu isn't available right now — please ask our staff.</div>
+  {% endif %}
+
   {% for category in menu %}
   {% set drink_cat = category.name.strip() | lower in ['beverage', 'beverages', 'drink', 'drinks'] %}
   <section class="category-block" id="category-{{ category.id }}" data-category-block>
@@ -60,7 +64,7 @@
                 <span class="veg-mark {{ 'veg' if item.is_veg else 'nonveg' }}" title="{{ 'Vegetarian' if item.is_veg else 'Non-vegetarian' }}"></span><span class="sr-only">{{ 'VEG' if item.is_veg else 'NON-VEG' }}</span>
                 {{ item.name }}
               </div>
-              {% if item.description %}<p class="dish-desc">{{ item.description }}</p>{% endif %}
+              {% if item.description %}<p class="dish-desc" title="{{ item.description }}">{{ item.description }}</p>{% endif %}
             </div>
           </div>
           <div class="dish-bottom">

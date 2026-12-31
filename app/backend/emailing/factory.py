@@ -20,6 +20,20 @@ def _bool_env(name: str, default: bool) -> bool:
     return default
 
 
+def _timeout_env(default: float = 20.0) -> float:
+    raw = os.environ.get("SMTP_TIMEOUT_SECONDS", "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0.0
+    if value <= 0:
+        logger.warning("email_invalid_timeout value=%r using=%s", raw, default)
+        return default
+    return value
+
+
 def build_email_sender_from_env() -> EmailSender | None:
     backend = os.environ.get("EMAIL_BACKEND", "disabled").strip().lower() or "disabled"
     if backend in {"disabled", "off", "false", "0", "none"}:
@@ -49,6 +63,7 @@ def build_email_sender_from_env() -> EmailSender | None:
         from_name=os.environ.get("SMTP_FROM_NAME", "").strip() or "My Restaurant",
         starttls=_bool_env("SMTP_STARTTLS", True),
         use_ssl=_bool_env("SMTP_USE_SSL", False),
+        timeout=_timeout_env(),
         category_header=os.environ.get("EMAIL_CATEGORY_HEADER", "").strip(),
         category=os.environ.get("EMAIL_CATEGORY", "").strip(),
     )

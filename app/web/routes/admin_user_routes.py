@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 
 from ...backend.schemas import StaffUserIn
+from ...backend.services.account_token_service import purpose_for_password_state
 from ..account_email_tasks import deliver_account_email
 from ..dependencies import (
     admin_url,
@@ -93,7 +94,7 @@ def admin_user_enable(request: Request, ctx: AdminCtx, user_id: int, users: User
         if raw_token is not None:
             background_tasks.add_task(
                 deliver_account_email, request.app, user.username, raw_token, "activation",
-                f"account-email:{user.id}", request.app.state.account_email_cooldown,
+                users.email_cooldown_key(user.id), request.app.state.account_email_cooldown,
             )
 
     return execute_action(
@@ -148,10 +149,10 @@ def admin_user_reset_password(request: Request, ctx: AdminCtx, user_id: int, use
             ctx.admin, user_id, email_ready=_email_ready(request),
             client_ip=client_ip, user_agent=user_agent,
         )
-        purpose = "activation" if user.password_initialized_at is None else "reset"
+        purpose = purpose_for_password_state(user.password_initialized_at)
         background_tasks.add_task(
             deliver_account_email, request.app, user.username, raw_token, purpose,
-            f"account-email:{user.id}", request.app.state.account_email_cooldown,
+            users.email_cooldown_key(user.id), request.app.state.account_email_cooldown,
         )
 
     return execute_action(

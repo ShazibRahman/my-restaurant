@@ -18,7 +18,7 @@ class SmtpEmailSender:
         from_name: str = "",
         starttls: bool = True,
         use_ssl: bool = False,
-        timeout: float = 10,
+        timeout: float = 20,
         category_header: str = "",
         category: str = "",
     ):

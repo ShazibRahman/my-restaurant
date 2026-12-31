@@ -1,5 +1,6 @@
 """Application logging: daily rotating files for app and Uvicorn logs."""
 
+import json
 import logging
 import os
 import re
@@ -7,6 +8,7 @@ import threading
 from datetime import date, timedelta
 from pathlib import Path
 
+from .logging_filters import AccessLogSkipFilter
 from .logging_redaction import RedactingFormatter
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -91,6 +93,21 @@ def _retention_env(default: int = 15) -> int:
         return default
 
 
+def _access_log_skip_paths() -> tuple[str, ...]:
+    raw = os.environ.get("ACCESS_LOG_SKIP_URLS")
+    if raw is None:
+        return ("/orders/live",)
+    raw = raw.strip()
+    if raw.startswith("["):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, list):
+            return tuple(str(part).strip() for part in parsed if str(part).strip())
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
 def create_file_handler(
     log_dir: str | Path | None = None,
     *,
@@ -126,6 +143,7 @@ def setup_logging(
                 existing.close()
     handler = create_file_handler(log_dir, level=level, retention_days=retention_days)
     handler._my_restaurant_log = True
+    handler.addFilter(AccessLogSkipFilter(_access_log_skip_paths()))
     configured_level = level if level is not None else _level_env()
     root = logging.getLogger()
     if root.level == logging.NOTSET or root.level > configured_level:

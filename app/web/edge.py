@@ -45,6 +45,13 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
             response.headers.setdefault("Cache-Control", cache_control)
         return response
 
+    def _rate_limit_plain_response(retry_after, *, cache_control):
+        return _security_headers(PlainTextResponse(
+            "Too many requests — please wait a moment and try again.",
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        ), cache_control=cache_control)
+
     @app.middleware("http")
     async def limit_and_headers(request: Request, call_next):
         path = request.url.path
@@ -72,11 +79,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     "%s - bot_blocked method=%s path=%r retry_after=%s",
                     client_ip, request.method, path, blocked_for,
                 )
-                return _security_headers(PlainTextResponse(
-                    "Too many requests — please wait a moment and try again.",
-                    status_code=429,
-                    headers={"Retry-After": str(blocked_for)},
-                ), cache_control=cache_control)
+                return _rate_limit_plain_response(blocked_for, cache_control=cache_control)
         if not exempt:
             retry_after = request.app.state.request_limiter.check(
                 client_ip, is_write=request.method not in ("GET", "HEAD", "OPTIONS")
@@ -86,11 +89,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     "%s - rate_limited method=%s path=%r retry_after=%s",
                     client_ip, request.method, path, retry_after,
                 )
-                return _security_headers(PlainTextResponse(
-                    "Too many requests — please wait a moment and try again.",
-                    status_code=429,
-                    headers={"Retry-After": str(retry_after)},
-                ), cache_control=cache_control)
+                return _rate_limit_plain_response(retry_after, cache_control=cache_control)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin") or request.headers.get("referer")
             if origin:
@@ -118,11 +117,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     "%s - bot_blocked method=%s path=%r retry_after=%s",
                     client_ip, request.method, path, retry_after,
                 )
-                return _security_headers(PlainTextResponse(
-                    "Too many requests — please wait a moment and try again.",
-                    status_code=429,
-                    headers={"Retry-After": str(retry_after)},
-                ), cache_control=cache_control)
+                return _rate_limit_plain_response(retry_after, cache_control=cache_control)
         if path.startswith("/static/") and path.endswith((".js", ".css")):
             response.headers["Cache-Control"] = "no-cache"
         return _security_headers(response, cache_control=cache_control)
