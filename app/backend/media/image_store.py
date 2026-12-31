@@ -45,8 +45,11 @@ class ImageStore:
             for name, _content in files:
                 try:
                     self.storage.delete(name)
-                except Exception:
-                    pass
+                except Exception as delete_exc:
+                    logger.warning(
+                        "image_delete_failed adapter=%s file=%s error=%s",
+                        self.storage.name, name, delete_exc,
+                    )
             if isinstance(exc, Exception):
                 raise RuntimeError("Could not store image.") from exc
             raise
@@ -58,8 +61,11 @@ class ImageStore:
         for name in (filename, thumb_name(filename)):
             try:
                 self.storage.delete(name)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "image_delete_failed adapter=%s file=%s error=%s",
+                    self.storage.name, name, exc,
+                )
 
     def url(self, filename: str, *, thumb: bool = False) -> str:
         if not filename:

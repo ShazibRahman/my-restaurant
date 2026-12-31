@@ -64,7 +64,9 @@ class MigrationTests(unittest.TestCase):
             self._make_old_db(db_path, admins=2)
             db = Database(db_path)
             try:
-                db.init_schema()
+                with self.assertLogs("restaurant.migrations", level="INFO") as logs:
+                    db.init_schema()
+                self.assertIn("schema_migration from=0 to=3", "\n".join(logs.output))
                 with db.engine.connect() as conn:
                     columns = {c["name"] for c in inspect(conn).get_columns("admin_users")}
                     self.assertTrue(

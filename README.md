@@ -9,7 +9,7 @@ Copy `.env.example` to `.env`, fill in the values, then start the app. Real envi
 ```bash
 cp .env.example .env
 # edit .env (ADMIN_PASSWORD, PUBLIC_BASE_URL, etc.)
-uv run uvicorn main:app --host 0.0.0.0 --port 8765
+uv run uvicorn main:app --host 0.0.0.0 --port 8765 --no-access-log
 ```
 
 Required environment variables (see `.env.example` for all options):
@@ -23,7 +23,7 @@ Required environment variables (see `.env.example` for all options):
 | `ADMIN_PASSWORD` | Admin password, minimum 8 chars (creates first admin) |
 | `PUBLIC_BASE_URL` | Public base URL for QR/reset links |
 
-Optional settings include `FORWARDED_ALLOW_IPS`, `ADMIN_PATH`, `ADMIN_RESET_PASSWORD`, `SECRET_KEY`, `EMAIL_BACKEND`/`SMTP_*`, `S3_*`, `LOG_*`, `ACCESS_LOG_SKIP_URLS`, `RATE_LIMIT_*`, `RESTAURANT_TIMEZONE`, `IMAGE_CLEANUP_*`, and `JOB_LOCK_*`/`MEMCACHED_*`.
+Optional settings include `FORWARDED_ALLOW_IPS`, `ADMIN_PATH`, `ADMIN_RESET_PASSWORD`, `SECRET_KEY`, `EMAIL_BACKEND`/`SMTP_*`, `S3_*`, `LOG_*`, `RATE_LIMIT_*`, `RESTAURANT_TIMEZONE`, `IMAGE_CLEANUP_*`, and `JOB_LOCK_*`/`MEMCACHED_*`.
 
 ## Admin access and password recovery
 
@@ -74,7 +74,7 @@ Runtime data lives in `data/` (gitignored): `restaurant.db`, `secret.key`, `uplo
 sqlite3 data/restaurant.db ".backup 'data/backup.sqlite3'"
 ```
 
-Logs rotate daily in `data/logs/` (`LOG_RETENTION_DAYS`, default 15). Optional scheduled image cleanup uses `IMAGE_CLEANUP_ENABLED=true` with strict 5-field `IMAGE_CLEANUP_CRON` evaluated in `RESTAURANT_TIMEZONE`; `JOB_LOCK_BACKEND=file` is default, or `memcached` with `MEMCACHED_*` for a shared lock.
+Logs rotate daily in `data/logs/` (`LOG_RETENTION_DAYS`, default 15). Uvicorn access logs are disabled (`--no-access-log`); application and `uvicorn.error` logs go to the daily file. Optional scheduled image cleanup uses `IMAGE_CLEANUP_ENABLED=true` with strict 5-field `IMAGE_CLEANUP_CRON` evaluated in `RESTAURANT_TIMEZONE`; `JOB_LOCK_BACKEND=file` is default, or `memcached` with `MEMCACHED_*` for a shared lock.
 
 ## Operational notes
 

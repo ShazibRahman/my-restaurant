@@ -96,7 +96,23 @@ class SchedulerTests(unittest.TestCase):
             self.assertTrue(done.wait(1.0))
             sched.stop()
         self.assertGreaterEqual(len(calls), 3)
+        output = "\n".join(logs.output)
         self.assertTrue(any("scheduled_job_failed" in line for line in logs.output))
+        self.assertIn("RuntimeError: boom", output)
+        self.assertIn("Traceback", output)
+
+    def test_scheduler_logs_started_and_stopped(self):
+        @scheduled(fixed_delay=0.01, pass_app=False)
+        def job():
+            pass
+
+        sched = Scheduler(object(), jobs=[job])
+        with self.assertLogs("restaurant.scheduler", level="INFO") as logs:
+            sched.start()
+            sched.stop()
+        output = "\n".join(logs.output)
+        self.assertIn("scheduler_started jobs=1", output)
+        self.assertIn("scheduler_stopped", output)
 
     @mock.patch("app.backend.scheduler.seconds_until_cron", return_value=0)
     def test_cron_job_runs_until_stopped(self, _mock_seconds):

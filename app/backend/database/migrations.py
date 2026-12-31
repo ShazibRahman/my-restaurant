@@ -1,8 +1,11 @@
 """Small versioned SQLite migrations for existing installations."""
 
+import logging
+
 from sqlalchemy import inspect, text
 
 CURRENT_SCHEMA_VERSION = 3
+logger = logging.getLogger("restaurant.migrations")
 
 
 def run_migrations(connection) -> None:
@@ -67,3 +70,4 @@ def run_migrations(connection) -> None:
                 "ALTER TABLE orders ADD COLUMN request_fingerprint VARCHAR(64)"
             ))
     connection.execute(text(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}"))
+    logger.info("schema_migration from=%s to=%s", version, CURRENT_SCHEMA_VERSION)

@@ -503,6 +503,92 @@ class AdminAuthAppTests(unittest.TestCase):
         finally:
             os.environ.update(saved_env)
 
+    def test_bot_ban_logs_once_and_route_less_404_is_silent(self):
+        self.app.state.bot_blocker = BotBlocker(threshold=3, window_seconds=300, ban_seconds=3600)
+        c = self.client()
+        with self.assertLogs("restaurant", level="INFO") as logs:
+            self.assertEqual(c.get("/probe-alpha").status_code, 404)
+            self.assertEqual(c.get("/probe-beta").status_code, 404)
+            self.assertEqual(c.get("/probe-gamma").status_code, 429)
+            self.assertEqual(c.get("/probe-delta").status_code, 429)
+        output = "\n".join(logs.output)
+        self.assertEqual(output.count("bot_blocked"), 1)
+        self.assertIn("threshold=3", output)
+        self.assertIn("window_seconds=300", output)
+        self.assertIn("ban_seconds=3600", output)
+        self.assertNotIn("http_error", output)
+
+    def test_admin_path_is_sanitized_in_forbidden_and_route_logs(self):
+        helpers.seed_staff(self.app, "staff@example.com", ["orders:view"], role_name="Viewer")
+        staff = self.client()
+        self.assertEqual(self.login(staff, username="staff@example.com").status_code, 303)
+        with self.assertLogs("restaurant", level="WARNING") as logs:
+            response = staff.post(
+                "/admin/orders/1/status", data={"new_status": "preparing"},
+                follow_redirects=False,
+            )
+        self.assertEqual(response.status_code, 403)
+        output = "\n".join(logs.output)
+        self.assertIn("forbidden", output)
+        self.assertIn("user='staff@example.com'", output)
+        self.assertIn("path='<admin>/orders/1/status'", output)
+        self.assertNotIn("/admin/", output)
+
+    def test_login_blocked_no_permissions_on_login_page_logs(self):
+        from app.backend.database import immediate_begin
+        from app.backend.repositories import RolePermissionRepository
+
+        seeded = helpers.seed_staff(
+            self.app, "empty@example.com", ["orders:view"], role_name="Emptied",
+        )
+        c = self.client()
+        self.assertEqual(self.login(c, username="empty@example.com").status_code, 303)
+        with self.app.state.database.new_session() as session:
+            with immediate_begin(session):
+                RolePermissionRepository(session).replace_for_role(seeded["role_id"], [])
+        with self.assertLogs("restaurant.auth", level="WARNING") as logs:
+            page = c.get("/admin/login")
+        self.assertEqual(page.status_code, 403)
+        output = "\n".join(logs.output)
+        self.assertIn("login_blocked user='empty@example.com' reason=no_permissions stage=page", output)
+
+    def test_login_throttle_engaged_log(self):
+        c = self.client()
+        with self.assertLogs("restaurant.auth", level="WARNING") as logs:
+            for i in range(5):
+                self.assertEqual(
+                    self.login(c, username="admin", password=f"wrongpass{i}").status_code, 401
+                )
+        output = "\n".join(logs.output)
+        self.assertIn("login_throttle_engaged user='admin'", output)
+        self.assertIn(f"lock_seconds={self.app.state.login_throttle.lock_seconds}", output)
+
+    def test_admin_path_resolved_log_has_source_without_path_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertLogs("restaurant.admin_path", level="INFO") as logs:
+                app, _ = helpers.make_app(tmp)
+            try:
+                output = "\n".join(logs.output)
+                self.assertIn("admin_path_resolved source=explicit", output)
+                self.assertNotIn("/admin", output)
+            finally:
+                app.state.database.dispose()
+
+    def test_admin_path_note_write_failure_is_logged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch(
+                "app.backend.services.admin_path_policy.os.open",
+                side_effect=OSError("readonly"),
+            ):
+                with self.assertLogs("restaurant.admin_path", level="WARNING") as logs:
+                    app, _ = helpers.make_app(tmp)
+            try:
+                output = "\n".join(logs.output)
+                self.assertIn("admin_path_note_write_failed", output)
+                self.assertIn("readonly", output)
+            finally:
+                app.state.database.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()

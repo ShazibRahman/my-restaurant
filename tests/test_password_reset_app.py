@@ -211,9 +211,13 @@ class PasswordResetAppTests(unittest.TestCase):
 
         client = self.client()
         with mock.patch.object(AccountTokenService, "create_super_admin_reset", side_effect=RuntimeError("db down")):
-            with self.assertRaises(RuntimeError):
-                client.post("/admin/forgot-password", data={"email": "owner@example.com"},
-                            follow_redirects=False)
+            with self.assertLogs("restaurant.auth", level="ERROR") as logs:
+                with self.assertRaises(RuntimeError):
+                    client.post("/admin/forgot-password", data={"email": "owner@example.com"},
+                                follow_redirects=False)
+        output = "\n".join(logs.output)
+        self.assertIn("password_reset_failed stage=create_token email='owner@example.com'", output)
+        self.assertIn("RuntimeError: db down", output)
         self.assertEqual(self.app.state.reset_cooldown.remaining("testclient|owner@example.com"), 0)
 
         with mock.patch.object(AccountTokenService, "create_super_admin_reset", return_value=None):
@@ -285,6 +289,90 @@ class PasswordResetAppTests(unittest.TestCase):
             self.assertEqual(session.query(AdminPasswordReset).count(), 0)
         self.assertEqual(self.app.state.reset_cooldown.remaining("testclient|owner@example.com"), 0)
         self.assertIsNotNone(self.request_token(client))
+
+    def test_email_delivery_failure_logs_context_without_token(self):
+        client = self.client()
+        self.sender.fail = RuntimeError("smtp down")
+        with self.assertLogs("restaurant.auth", level="ERROR") as logs:
+            response = client.post("/admin/forgot-password", data={"email": "owner@example.com"},
+                                   follow_redirects=False)
+        self.assertEqual(response.status_code, 200)
+        output = "\n".join(logs.output)
+        self.assertIn("password_reset_email_failed", output)
+        self.assertIn("to='owner@example.com'", output)
+        self.assertIn("purpose=reset", output)
+        self.assertIn("stage=send", output)
+        self.assertIn("error_type=RuntimeError", output)
+        self.assertIn("detail='smtp down'", output)
+        self.assertNotIn("token=", output)
+
+    def test_email_delivery_prepare_failure_logs_stage_and_cleans_token(self):
+        client = self.client()
+
+        def failing_describe(purpose):
+            raise RuntimeError("config missing")
+
+        with mock.patch.object(self.app.state.account_token_config, "describe", side_effect=failing_describe):
+            with self.assertLogs("restaurant.auth", level="ERROR") as logs:
+                response = client.post("/admin/forgot-password",
+                                       data={"email": "owner@example.com"},
+                                       follow_redirects=False)
+        self.assertEqual(response.status_code, 200)
+        output = "\n".join(logs.output)
+        self.assertIn("password_reset_email_failed", output)
+        self.assertIn("purpose=reset", output)
+        self.assertIn("stage=prepare", output)
+        self.assertIn("error_type=RuntimeError", output)
+        self.assertIn("detail='config missing'", output)
+        self.assertEqual(
+            self.app.state.reset_cooldown.remaining("testclient|owner@example.com"), 0
+        )
+        self.assertIsNotNone(self.request_token(client))
+
+    def test_email_token_cleanup_failure_is_logged_and_cooldown_cleared(self):
+        from app.backend.services import AccountTokenService
+
+        client = self.client()
+        self.sender.fail = RuntimeError("smtp down")
+        with mock.patch.object(
+            AccountTokenService, "delete_token", side_effect=RuntimeError("db locked"),
+        ):
+            with self.assertLogs("restaurant.auth", level="ERROR") as logs:
+                response = client.post("/admin/forgot-password",
+                                       data={"email": "owner@example.com"},
+                                       follow_redirects=False)
+        self.assertEqual(response.status_code, 200)
+        output = "\n".join(logs.output)
+        self.assertIn("password_reset_cleanup_failed", output)
+        self.assertIn("to='owner@example.com'", output)
+        self.assertIn("purpose=reset", output)
+        self.assertIn("stage=cleanup", output)
+        self.assertIn("error_type=RuntimeError", output)
+        self.assertIn("detail='db locked'", output)
+        self.assertEqual(
+            self.app.state.reset_cooldown.remaining("testclient|owner@example.com"), 0
+        )
+
+    def test_token_page_rate_limits_log_stage_view_and_submit(self):
+        client = self.client()
+        for _ in range(5):
+            self.assertEqual(client.get("/admin/reset-password?token=x").status_code, 400)
+        with self.assertLogs("restaurant.auth", level="WARNING") as logs:
+            view = client.get("/admin/reset-password?token=x")
+        self.assertEqual(view.status_code, 429)
+        self.assertIn("password_reset_rate_limited stage=view", "\n".join(logs.output))
+
+        for _ in range(5):
+            response = client.post("/admin/reset-password", data={
+                "token": "x", "new_password": "newpass123", "confirm_password": "newpass123",
+            }, follow_redirects=False)
+            self.assertEqual(response.status_code, 400)
+        with self.assertLogs("restaurant.auth", level="WARNING") as logs:
+            submit = client.post("/admin/reset-password", data={
+                "token": "x", "new_password": "newpass123", "confirm_password": "newpass123",
+            }, follow_redirects=False)
+        self.assertEqual(submit.status_code, 429)
+        self.assertIn("password_reset_rate_limited stage=submit", "\n".join(logs.output))
 
     def test_forgot_cooldown_countdown_and_token_kept(self):
         now = [1000.0]

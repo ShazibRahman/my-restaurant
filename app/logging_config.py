@@ -1,6 +1,5 @@
 """Application logging: daily rotating files for app and Uvicorn logs."""
 
-import json
 import logging
 import os
 import re
@@ -8,13 +7,12 @@ import threading
 from datetime import date, timedelta
 from pathlib import Path
 
-from .logging_filters import AccessLogSkipFilter
 from .logging_redaction import RedactingFormatter
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
-_ATTACHED_LOGGERS = ("", "uvicorn", "uvicorn.access")
-_UVICORN_LOGGERS = ("uvicorn", "uvicorn.access")
+_ATTACHED_LOGGERS = ("", "uvicorn")
+_UVICORN_LOGGERS = ("uvicorn",)
 _LOG_NAME_RE = re.compile(r"app-(\d{4}-\d{2}-\d{2})\.log")
 logging.getLogger("restaurant").addHandler(logging.NullHandler())
 
@@ -93,21 +91,6 @@ def _retention_env(default: int = 15) -> int:
         return default
 
 
-def _access_log_skip_paths() -> tuple[str, ...]:
-    raw = os.environ.get("ACCESS_LOG_SKIP_URLS")
-    if raw is None:
-        return ("/orders/live",)
-    raw = raw.strip()
-    if raw.startswith("["):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, list):
-            return tuple(str(part).strip() for part in parsed if str(part).strip())
-    return tuple(part.strip() for part in raw.split(",") if part.strip())
-
-
 def create_file_handler(
     log_dir: str | Path | None = None,
     *,
@@ -143,7 +126,6 @@ def setup_logging(
                 existing.close()
     handler = create_file_handler(log_dir, level=level, retention_days=retention_days)
     handler._my_restaurant_log = True
-    handler.addFilter(AccessLogSkipFilter(_access_log_skip_paths()))
     configured_level = level if level is not None else _level_env()
     root = logging.getLogger()
     if root.level == logging.NOTSET or root.level > configured_level:
@@ -156,4 +138,12 @@ def setup_logging(
         for existing in list(logger.handlers):
             if type(existing) is logging.StreamHandler:
                 logger.removeHandler(existing)
+    access = logging.getLogger("uvicorn.access")
+    access.disabled = True
+    access.propagate = False
+    access.setLevel(logging.WARNING)
+    for existing in list(access.handlers):
+        access.removeHandler(existing)
+        existing.close()
+    access.addHandler(logging.NullHandler())
     return Path(handler.baseFilename)

@@ -97,11 +97,18 @@ class RoleRoutesTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_roles_page_has_compact_rows_and_shared_dialog(self):
-        created = self.client.post("/admin/roles", data={
-            "name": "Floor", "description": "Takes orders",
-            "permissions": ["orders:view", "menu:view"],
-        }, follow_redirects=False)
+        with self.assertLogs("restaurant.roles", level="INFO") as logs:
+            created = self.client.post("/admin/roles", data={
+                "name": "Floor", "description": "Takes orders",
+                "permissions": ["orders:view", "menu:view"],
+            }, follow_redirects=False)
         self.assertEqual(created.status_code, 303)
+        output = "\n".join(logs.output)
+        self.assertIn("role_created", output)
+        self.assertIn("method=POST path='<admin>/roles'", output)
+        self.assertIn("role_id=", output)
+        self.assertIn("name='Floor'", output)
+        self.assertIn("permission_count=", output)
         from app.backend.repositories import RoleRepository
         with self.app.state.database.new_session() as session:
             with session.begin():

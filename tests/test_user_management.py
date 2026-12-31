@@ -431,6 +431,27 @@ class UserRoutesTests(unittest.TestCase):
         finally:
             staff.close()
 
+    def test_user_create_logs_subject_context(self):
+        self.client.post("/admin/roles", data={
+            "name": "Floor", "description": "", "permissions": ["orders:view"],
+        }, follow_redirects=False)
+        with self.app.state.database.new_session() as session:
+            with session.begin():
+                from app.backend.repositories import RoleRepository
+                role_id = RoleRepository(session).get_by_name("Floor").id
+        with self.assertLogs("restaurant.users", level="INFO") as logs:
+            created = self.client.post("/admin/users", data={
+                "name": "New Staff", "username": "newstaff@example.com",
+                "role_id": str(role_id),
+            }, follow_redirects=False)
+        self.assertEqual(created.status_code, 303)
+        output = "\n".join(logs.output)
+        self.assertIn("user_created", output)
+        self.assertIn("method=POST path='<admin>/users'", output)
+        self.assertIn("user_id=", output)
+        self.assertIn("username='newstaff@example.com'", output)
+        self.assertIn(f"role_id={role_id}", output)
+
 
 if __name__ == "__main__":
     unittest.main()

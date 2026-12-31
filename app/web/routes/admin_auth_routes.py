@@ -28,6 +28,11 @@ def login_page(request: Request, session: DbSession, auth: AdminAuthSvc, authz: 
         with session.begin():
             landing = authz.landing_path(admin)
         if landing is None:
+            client_ip = request.client.host if request.client else "unknown"
+            logger.warning(
+                "%s - login_blocked user=%r reason=no_permissions stage=page",
+                client_ip, admin.username,
+            )
             return render(request, "login.html", {
                 "configured": auth.has_admins(),
                 "signed_in_as": admin.username,
@@ -78,11 +83,18 @@ def login(request: Request, session: DbSession, auth: AdminAuthSvc, authz: Authz
         return response
     user = auth.start_session(username, password)
     if user is None:
-        request.app.state.login_throttle.record_failure(key)
+        throttle = request.app.state.login_throttle
+        throttle.record_failure(key)
+        clean_name = username.strip().lower() or "(blank)"
         logger.warning(
             "%s - login_failed user=%r",
-            client_ip, username.strip().lower() or "(blank)",
+            client_ip, clean_name,
         )
+        if throttle.locked_for(key) > 0:
+            logger.warning(
+                "%s - login_throttle_engaged user=%r lock_seconds=%s",
+                client_ip, clean_name, throttle.lock_seconds,
+            )
         return render(request, "login.html", {
             "configured": configured,
             "username": username,

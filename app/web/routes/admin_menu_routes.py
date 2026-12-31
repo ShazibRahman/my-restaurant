@@ -42,16 +42,22 @@ def admin_category_create(request: Request, ctx: AdminCtx, menus: MenuSvc,
                           is_active: bool = Form(False)):
     path = admin_url(request, "/menu")
 
+    created = {}
+
     def parse():
         return _category_form(name, sort_order, is_active)
 
     def action(data):
-        menus.save_category(data)
+        created["category_id"] = menus.save_category(data)
+
+    def detail():
+        return f"category_id={created.get('category_id', 'unknown')} name={name!r}"
 
     return execute_action(
         request, event="menu_category_created", parse=parse, action=action,
         ok_path=path, ok_message="Category added.", error_path=path,
         actor=ctx.admin.username, log=logger, rejected_event="menu_category_create_rejected",
+        detail=detail,
     )
 
 
@@ -71,6 +77,7 @@ def admin_category_update(request: Request, ctx: AdminCtx, category_id: int, men
         request, event="menu_category_updated", parse=parse, action=action,
         ok_path=path, ok_message="Category updated.", error_path=path,
         actor=ctx.admin.username, log=logger, rejected_event="menu_category_update_rejected",
+        detail=f"category_id={category_id} name={name!r}",
     )
 
 
@@ -85,6 +92,7 @@ def admin_category_delete(request: Request, ctx: AdminCtx, category_id: int, men
         request, event="menu_category_deleted", action=action,
         ok_path=path, ok_message="Category deleted.", error_path=path,
         actor=ctx.admin.username, log=logger,
+        detail=f"category_id={category_id}",
     )
 
 
@@ -94,6 +102,8 @@ def _handle_item_save(request: Request, ctx: AdminCtx, menus: MenuSvc, item_id: 
                       image: UploadFile | None):
     action_name = "update" if item_id is not None else "create"
     path = admin_url(request, "/menu")
+    saved = {}
+    has_image = image is not None and bool(getattr(image, "filename", None))
 
     def parse():
         return ItemIn(
@@ -105,8 +115,15 @@ def _handle_item_save(request: Request, ctx: AdminCtx, menus: MenuSvc, item_id: 
         image_data = None
         if image is not None and getattr(image, "filename", None):
             image_data = image.file.read(ImageStore.MAX_IMAGE_BYTES + 1)
-        return menus.save_item(
+        saved["item_id"] = menus.save_item(
             data, item_id=item_id, image_data=image_data, clear_image=remove_image,
+        )
+
+    def detail():
+        resolved_id = saved.get("item_id", item_id if item_id is not None else "unknown")
+        return (
+            f"item_id={resolved_id} category_id={category_id} "
+            f"image_present={has_image} clear_image={remove_image}"
         )
 
     ok, outcome = run_action(
@@ -115,6 +132,7 @@ def _handle_item_save(request: Request, ctx: AdminCtx, menus: MenuSvc, item_id: 
         rejected_event=f"menu_item_{action_name}_rejected",
         failure_event=f"menu_item_{action_name}_failed",
         failure_exceptions=(RuntimeError,),
+        detail=detail,
     )
     if not ok:
         exc, _stage, message = outcome

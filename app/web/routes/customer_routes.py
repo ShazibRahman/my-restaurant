@@ -104,17 +104,25 @@ def place_order(request: Request, tables: TableSvc, orders: OrderSvc, cart: str 
     if retry_after:
         return rate_limit_response(request, retry_after, policy="order_place")
 
+    created = {}
+
     def parse():
         return CartOrderIn(items=cart, request_id=request_id)
 
     def action(data):
-        orders.place_order(
+        created["order_id"] = orders.place_order(
             table.id, table.generation, sess.sid, data.items, request_id=data.request_id,
+        )
+
+    def detail():
+        return (
+            f"order_id={created.get('order_id', 'unknown')} table_id={table.id} "
+            f"generation={table.generation} cust_sid={sess.sid[:8]}"
         )
 
     return execute_action(
         request, event="order_placed", parse=parse, action=action,
-        ok_path="/orders?placed=1", error_path="/menu", log=logger,
+        ok_path="/orders?placed=1", error_path="/menu", log=logger, detail=detail,
     )
 
 
@@ -173,6 +181,10 @@ def update_order_items(request: Request, order_id: int, tables: TableSvc, orders
     return execute_action(
         request, event="customer_order_items_updated", parse=parse, action=action,
         ok_path="/orders", ok_message="Order updated.", error_path="/orders", log=logger,
+        detail=(
+            f"order_id={order_id} table_id={table.id} generation={table.generation} "
+            f"cust_sid={sess.sid[:8]}"
+        ),
     )
 
 
@@ -193,4 +205,8 @@ def delete_order_item(request: Request, order_id: int, item_id: int, tables: Tab
     return execute_action(
         request, event="customer_order_item_deleted", action=action,
         ok_path="/orders", ok_message="Item removed.", error_path="/orders", log=logger,
+        detail=(
+            f"order_id={order_id} item_id={item_id} table_id={table.id} "
+            f"generation={table.generation} cust_sid={sess.sid[:8]}"
+        ),
     )

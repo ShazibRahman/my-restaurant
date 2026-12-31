@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import time
 from collections.abc import Callable
 
@@ -37,6 +38,7 @@ _EMPTY_ORDER_MESSAGE = "An order must keep at least one item. Ask staff to cance
 _MAX_ITEMS = 50
 _MAX_ITEM_UPDATES = 10_000
 _MAX_STAFF_NOTE_LENGTH = 240
+logger = logging.getLogger("restaurant.orders")
 
 
 def _clean_staff_reason(reason: str | None) -> str | None:
@@ -117,6 +119,11 @@ class OrderService:
                             and existing.session_id == session_id):
                         if existing.request_fingerprint is not None:
                             if existing.request_fingerprint == fingerprint:
+                                logger.info(
+                                    "order_place_duplicate order_id=%s table_id=%s "
+                                    "generation=%s cust_sid=%s request_id_present=%s",
+                                    existing.id, table_id, generation, session_id[:8], True,
+                                )
                                 return existing.id
                         else:
                             existing_items = {
@@ -124,6 +131,11 @@ class OrderService:
                                 if line.item_id is not None
                             }
                             if existing_items == items:
+                                logger.info(
+                                    "order_place_duplicate order_id=%s table_id=%s "
+                                    "generation=%s cust_sid=%s request_id_present=%s",
+                                    existing.id, table_id, generation, session_id[:8], True,
+                                )
                                 return existing.id
                     raise ConflictError(
                         "This order was already submitted. Please reload the menu and try again."

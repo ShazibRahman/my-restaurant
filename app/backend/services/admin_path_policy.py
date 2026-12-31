@@ -60,8 +60,8 @@ class AdminPathPolicy:
                 fh.write(path + "\n")
             os.replace(tmp_path, note_path)
             os.chmod(note_path, 0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.warning("admin_path_note_write_failed error=%s", exc)
 
     def _persist(self, path: str) -> None:
         with self.database.new_session() as session:
@@ -70,12 +70,15 @@ class AdminPathPolicy:
                 repo.set("admin_path", path)
 
     def resolve(self, *, explicit: str | None = None, env_path: str | None = None) -> str:
+        source = "generated"
         if explicit is not None:
             path = self.normalize(explicit)
             persist = True
+            source = "explicit"
         elif env_path:
             path = self.normalize(env_path)
             persist = True
+            source = "env"
         else:
             with self.database.new_session() as session:
                 repo = SettingsRepository(session)
@@ -85,6 +88,7 @@ class AdminPathPolicy:
                     if row is not None and row.value:
                         try:
                             path = self.normalize(row.value)
+                            source = "persisted"
                         except ValueError:
                             logger.warning("admin_path_invalid_persisted_regenerated")
                     if path is None:
@@ -94,4 +98,5 @@ class AdminPathPolicy:
         if persist:
             self._persist(path)
         self._write_note(path)
+        logger.info("admin_path_resolved source=%s", source)
         return path

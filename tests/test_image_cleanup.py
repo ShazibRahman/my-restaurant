@@ -198,6 +198,19 @@ class ImageCleanupTests(unittest.TestCase):
             finally:
                 app.state.database.dispose()
 
+    def test_local_cleanup_logs_list_failure_and_returns_no_removals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store_dir = Path(tmp)
+            store = ImageStore(store_dir)
+            (store_dir / ("a" * 32 + ".jpg")).write_bytes(b"image")
+            with mock.patch.object(Path, "iterdir", side_effect=OSError("permission denied")):
+                with self.assertLogs("restaurant.media", level="WARNING") as logs:
+                    removed = store.cleanup_orphans(set())
+            self.assertEqual(removed, [])
+            output = "\n".join(logs.output)
+            self.assertIn("local_list_failed", output)
+            self.assertIn("permission denied", output)
+
     def test_cleanup_does_not_delete_file_added_after_job_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             app, _ = helpers.make_app(tmp)

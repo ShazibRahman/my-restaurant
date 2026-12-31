@@ -57,10 +57,16 @@ class HttpBase(unittest.TestCase):
 class CustomerAppTests(HttpBase):
     def test_qr_scan_cookie_and_menu_render(self):
         from app.backend.config import MAX_REQUEST_BODY_BYTES
-        oversized = self.client().post(
-            "/orders", content=b"", headers={"Content-Length": str(MAX_REQUEST_BODY_BYTES + 1)},
-        )
+        with self.assertLogs("restaurant", level="WARNING") as logs:
+            oversized = self.client().post(
+                "/admin/orders", content=b"",
+                headers={"Content-Length": str(MAX_REQUEST_BODY_BYTES + 1)},
+            )
         self.assertEqual(oversized.status_code, 413)
+        output = "\n".join(logs.output)
+        self.assertIn("request_too_large", output)
+        self.assertIn("method=POST path='<admin>/orders'", output)
+        self.assertNotIn("/admin/", output)
 
         fresh = self.client()
         r = fresh.get("/", follow_redirects=False)
@@ -812,6 +818,65 @@ class AdminAppTests(HttpBase):
                                 follow_redirects=False)
         self.assertEqual(status.status_code, 303)
         self.assertIn("order_status_changed", "\n".join(order_logs.output))
+
+    def test_behavior_logs_include_subject_and_where_context(self):
+        admin = self.admin()
+        with self.assertLogs("restaurant.menu", level="INFO") as logs:
+            added = admin.post("/admin/categories", data={
+                "name": "Dessert Detail", "sort_order": "5", "is_active": "on",
+            }, follow_redirects=False)
+        self.assertEqual(added.status_code, 303)
+        output = "\n".join(logs.output)
+        self.assertIn("menu_category_created", output)
+        self.assertIn("method=POST path='<admin>/categories'", output)
+        self.assertIn("category_id=", output)
+        self.assertIn("name='Dessert Detail'", output)
+
+        with self.assertLogs("restaurant.tables", level="INFO") as logs:
+            created = admin.post("/admin/tables", data={"name": "Detail Table"},
+                                 follow_redirects=False)
+        self.assertEqual(created.status_code, 303)
+        output = "\n".join(logs.output)
+        self.assertIn("table_created", output)
+        self.assertIn("table_id=", output)
+        self.assertIn("name='Detail Table'", output)
+
+        customer = self.scan()
+        with self.assertLogs("restaurant.orders", level="INFO") as logs:
+            placed = customer.post(
+                "/orders", data={"cart": json.dumps({str(self.ids["biryani"]): 1})},
+                follow_redirects=False,
+            )
+        self.assertEqual(placed.status_code, 303)
+        output = "\n".join(logs.output)
+        self.assertIn("order_placed", output)
+        self.assertIn("method=POST path='/orders'", output)
+        self.assertIn("order_id=", output)
+        self.assertIn(f"table_id={self.ids['table_id']}", output)
+        self.assertIn("generation=1", output)
+        self.assertIn("cust_sid=", output)
+
+        with self.assertLogs("restaurant.orders", level="INFO") as logs:
+            status = admin.post(
+                "/admin/orders/1/status", data={"new_status": "preparing"},
+                follow_redirects=False,
+            )
+        self.assertEqual(status.status_code, 303)
+        output = "\n".join(logs.output)
+        self.assertIn("order_status_changed", output)
+        self.assertIn("method=POST path='<admin>/orders/1/status'", output)
+        self.assertIn("order_id=1", output)
+        self.assertIn("status='preparing'", output)
+
+        with self.assertLogs("restaurant.auth", level="INFO") as logs:
+            saved = admin.post(
+                "/admin/settings", data={"currency_code": "INR", "currency_symbol": "Rs"},
+                follow_redirects=False,
+            )
+        self.assertEqual(saved.status_code, 303)
+        output = "\n".join(logs.output)
+        self.assertIn("settings_updated", output)
+        self.assertIn("currency_code=INR", output)
 
     def test_blank_price_and_blank_qty_handling(self):
         admin = self.admin()

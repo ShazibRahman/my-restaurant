@@ -50,15 +50,25 @@ def admin_order_status(request: Request, ctx: AdminCtx, order_id: int, orders: O
                        new_status: str = Form(...), version: str | None = Form(None)):
     path = admin_url(request, "/orders")
 
+    parsed = {}
+
     def parse():
-        return StatusIn(status=new_status)
+        data = StatusIn(status=new_status)
+        parsed["status"] = data.status
+        return data
 
     def action(data):
         orders.set_status(order_id, data.status, expected_version=parse_version(version))
 
+    def detail():
+        if "status" in parsed:
+            return f"order_id={order_id} status={parsed['status']!r}"
+        return f"order_id={order_id}"
+
     return execute_action(
         request, event="order_status_changed", parse=parse, action=action,
         ok_path=path, ok_message="Order updated.", actor=ctx.admin.username, log=logger,
+        detail=detail,
     )
 
 
@@ -85,6 +95,10 @@ def admin_order_item_add(request: Request, ctx: AdminCtx, order_id: int, orders:
         request, event="order_item_added", action=action,
         ok_path=path, ok_message="Item added.", error_path=path, actor=ctx.admin.username,
         log=logger,
+        detail=(
+            f"order_id={order_id} item_id={item_id} qty={qty} "
+            f"has_reason={bool(reason.strip())}"
+        ),
     )
 
 
@@ -103,6 +117,9 @@ def admin_order_item_delete(request: Request, ctx: AdminCtx, order_id: int, item
         request, event="order_item_deleted", action=action,
         ok_path=path, ok_message="Item deleted.", error_path=path, actor=ctx.admin.username,
         log=logger,
+        detail=(
+            f"order_id={order_id} item_id={item_id} has_reason={bool(reason.strip())}"
+        ),
     )
 
 
@@ -138,4 +155,7 @@ def admin_order_items(request: Request, ctx: AdminCtx, order_id: int, orders: Or
         request, event="order_items_saved", parse=parse, action=action,
         ok_path=orders_path, ok_message="Order items saved.", error_path=path,
         actor=ctx.admin.username, log=logger,
+        detail=(
+            f"order_id={order_id} has_reason={bool(str(form.get('reason', '')).strip())}"
+        ),
     )

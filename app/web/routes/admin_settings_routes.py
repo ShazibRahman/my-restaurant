@@ -60,14 +60,21 @@ def admin_settings_save(request: Request, ctx: AdminCtx, settings: SettingsSvc,
                         currency_code: str = Form(""), currency_symbol: str = Form("")):
     path = admin_url(request, "/settings")
 
+    parsed = {}
+
     def parse():
-        return SettingsIn(currency_code=currency_code, currency_symbol=currency_symbol)
+        data = SettingsIn(currency_code=currency_code, currency_symbol=currency_symbol)
+        parsed["currency_code"] = data.currency_code
+        return data
 
     def action(data):
         settings.save_settings(data)
 
+    def detail():
+        return f"currency_code={parsed.get('currency_code', 'unknown')}"
+
     return execute_action(
         request, event="settings_updated", parse=parse, action=action,
         ok_path=path, ok_message="Currency updated.", error_path=path,
-        actor=ctx.admin.username, log=logger,
+        actor=ctx.admin.username, log=logger, detail=detail,
     )
