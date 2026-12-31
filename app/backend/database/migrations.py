@@ -4,7 +4,7 @@ import logging
 
 from sqlalchemy import inspect, text
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 logger = logging.getLogger("restaurant.migrations")
 
 
@@ -69,5 +69,11 @@ def run_migrations(connection) -> None:
             connection.execute(text(
                 "ALTER TABLE orders ADD COLUMN request_fingerprint VARCHAR(64)"
             ))
+    if version < 4:
+        connection.execute(text(
+            "CREATE TABLE IF NOT EXISTS notification_reads ("
+            "admin_user_id INTEGER PRIMARY KEY REFERENCES admin_users(id) ON DELETE CASCADE, "
+            "read_through INTEGER NOT NULL DEFAULT 0)"
+        ))
     connection.execute(text(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}"))
     logger.info("schema_migration from=%s to=%s", version, CURRENT_SCHEMA_VERSION)

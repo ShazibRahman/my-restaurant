@@ -66,14 +66,29 @@ class MigrationTests(unittest.TestCase):
             try:
                 with self.assertLogs("restaurant.migrations", level="INFO") as logs:
                     db.init_schema()
-                self.assertIn("schema_migration from=0 to=3", "\n".join(logs.output))
+                self.assertIn("schema_migration from=0 to=4", "\n".join(logs.output))
                 with db.engine.connect() as conn:
                     columns = {c["name"] for c in inspect(conn).get_columns("admin_users")}
                     self.assertTrue(
                         {"name", "is_super_admin", "role_id", "password_initialized_at", "deleted_at"}
                         <= columns
                     )
-                    self.assertEqual(conn.execute(text("PRAGMA user_version")).scalar(), 3)
+                    self.assertEqual(conn.execute(text("PRAGMA user_version")).scalar(), 4)
+                    table_names = set(inspect(conn).get_table_names())
+                    self.assertIn("notification_reads", table_names)
+                    self.assertIn("settings", table_names)
+                    read_columns = {
+                        c["name"] for c in inspect(conn).get_columns("notification_reads")
+                    }
+                    self.assertEqual(read_columns, {"admin_user_id", "read_through"})
+                    fks = inspect(conn).get_foreign_keys("notification_reads")
+                    self.assertTrue(any(
+                        fk["constrained_columns"] == ["admin_user_id"]
+                        and fk["referred_table"] == "admin_users"
+                        and fk["referred_columns"] == ["id"]
+                        and str(fk.get("options", {}).get("ondelete", "")).upper() == "CASCADE"
+                        for fk in fks
+                    ), fks)
                     order_columns = {c["name"] for c in inspect(conn).get_columns("orders")}
                     self.assertIn("request_fingerprint", order_columns)
                     order_indexes = {idx["name"] for idx in inspect(conn).get_indexes("orders")}
@@ -108,7 +123,8 @@ class MigrationTests(unittest.TestCase):
                 db.init_schema()
                 db.init_schema()
                 with db.engine.connect() as conn:
-                    self.assertEqual(conn.execute(text("PRAGMA user_version")).scalar(), 3)
+                    self.assertEqual(conn.execute(text("PRAGMA user_version")).scalar(), 4)
+                    self.assertIn("notification_reads", set(inspect(conn).get_table_names()))
                     order_columns = {c["name"] for c in inspect(conn).get_columns("orders")}
                     self.assertIn("request_fingerprint", order_columns)
                     order_indexes = {idx["name"] for idx in inspect(conn).get_indexes("orders")}

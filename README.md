@@ -79,7 +79,7 @@ Logs rotate daily in `data/logs/` (`LOG_RETENTION_DAYS`, default 15). Uvicorn ac
 ## Operational notes
 
 - Anyone holding a printed table QR can view that table's current sitting until **Close table** or **Rotate QR**; reset orderer only frees the ordering slot.
-- Notification read state assumes one admin account per browser session; signing in as another account is rejected until sign-out.
+- Notification read state is per staff account: each staff keeps their own unread badge/read marker; opening the bell marks read only for that staff. One admin account per browser session; signing in as another account is rejected until sign-out.
 - Customer order caps: 50 lines × qty 20, item price cap ₹100,000, plus write/placement rate limits. Keep `ADMIN_PASSWORD` strong and unset `ADMIN_RESET_PASSWORD` after use.
 
 ## Tests

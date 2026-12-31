@@ -218,7 +218,7 @@ class CustomerAppTests(HttpBase):
         self.assertEqual(r2.headers["location"], "/orders?placed=1")
         with self.app.state.database.new_session() as s:
             from app.backend.services import AdminBoardService
-            active = AdminBoardService(s).page().active_orders
+            active = AdminBoardService(s).page(1).active_orders
             self.assertEqual(len(active), 1)
             self.assertEqual(active[0].total_cents, 4000)
 
@@ -229,7 +229,7 @@ class CustomerAppTests(HttpBase):
         self.assertIn("already+submitted", r.headers["location"])
         with self.app.state.database.new_session() as s:
             from app.backend.services import AdminBoardService
-            self.assertEqual(len(AdminBoardService(s).page().active_orders), 1)
+            self.assertEqual(len(AdminBoardService(s).page(1).active_orders), 1)
 
         bob = self.scan()
         r = bob.post("/orders", data={"cart": cart, "request_id": rid}, follow_redirects=False)
@@ -238,7 +238,7 @@ class CustomerAppTests(HttpBase):
         self.assertIn("already+submitted", r.headers["location"])
         with self.app.state.database.new_session() as s:
             from app.backend.services import AdminBoardService
-            active = AdminBoardService(s).page().active_orders
+            active = AdminBoardService(s).page(1).active_orders
             self.assertEqual(len(active), 1)
             self.assertEqual(active[0].total_cents, 4000)
 
@@ -1125,6 +1125,29 @@ class AdminAppTests(HttpBase):
         read = admin.get("/admin/orders/live").json()
         self.assertEqual((read["unread_count"], len(read["notifications"])), (0, 1))
         self.assertEqual(read["notifications"][0]["id"], 1)
+
+    def test_notification_read_state_is_per_staff(self):
+        helpers.seed_staff(
+            self.app, "staff@example.com", ["orders:view"], role_name="OrdersViewer",
+        )
+        admin = self.admin()
+        staff = self.client()
+        helpers.login_admin(staff, username="staff@example.com")
+        alice = self.scan()
+        placed = alice.post(
+            "/orders", data={"cart": json.dumps({str(self.ids["coke"]): 1})},
+            follow_redirects=False,
+        )
+        self.assertEqual(placed.status_code, 303)
+        self.assertEqual(admin.get("/admin/orders/live").json()["unread_count"], 1)
+        self.assertEqual(staff.get("/admin/orders/live").json()["unread_count"], 1)
+
+        self.assertEqual(staff.post("/admin/notifications/read").status_code, 204)
+        self.assertEqual(staff.get("/admin/orders/live").json()["unread_count"], 0)
+        self.assertEqual(admin.get("/admin/orders/live").json()["unread_count"], 1)
+
+        self.assertEqual(admin.post("/admin/notifications/read").status_code, 204)
+        self.assertEqual(admin.get("/admin/orders/live").json()["unread_count"], 0)
 
     def test_tables_qr_reset_rotate_and_sitting_handover(self):
         admin = self.admin()

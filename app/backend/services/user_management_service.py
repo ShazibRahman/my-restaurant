@@ -9,6 +9,8 @@ from ..exceptions import DomainValidationError, NotFoundError
 from ..models import AdminUser
 from ..repositories import (
     AdminUserRepository,
+    NotificationReadRepository,
+    OrderRepository,
     RoleRepository,
 )
 from ..schemas import AdminUserOut, RoleOut, StaffUserIn, StaffUserOut
@@ -23,6 +25,8 @@ class UserManagementService:
         self.session = session
         self.users = AdminUserRepository(session)
         self.roles = RoleRepository(session)
+        self.orders = OrderRepository(session)
+        self.notification_reads = NotificationReadRepository(session)
         self.token_service = token_service
         self.email_cooldown = email_cooldown
         self.authz = AuthorizationService(session)
@@ -110,6 +114,7 @@ class UserManagementService:
                 session_version=1, created_at=now, last_login_at=None,
             )
             self.users.add_user(user)
+            self.notification_reads.set_read_through(user.id, self.orders.max_id())
             AuditService(self.session).record(
                 actor, "user_created", "admin_user", user.id,
                 {"name": user.name, "username": user.username, "role_id": user.role_id},

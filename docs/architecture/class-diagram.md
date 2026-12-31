@@ -60,6 +60,11 @@ classDiagram
             + get(key)
             + set(key, value)
         }
+        class NotificationReadRepository {
+            + get_read_through(user_id)
+            + set_read_through(user_id, order_id)
+            + seed_missing(read_through)
+        }
         class AdminUserRepository {
             + get_by_id(id)
             + get_by_username(name)
@@ -116,12 +121,13 @@ classDiagram
             + get_analytics(date, month, settings) AnalyticsOut
         }
         class AdminBoardService {
-            + page() AdminBoardView
-            + live() AdminLiveOut
+            + page(user_id) AdminBoardView
+            + live(user_id) AdminLiveOut
         }
         class NotificationService {
             + ensure_initialized() None
-            + mark_all_read() int
+            + feed(user_id) AdminNotificationsOut
+            + mark_all_read(user_id) int
         }
         class AdminPathPolicy {
             + normalize(value) str
@@ -260,9 +266,10 @@ classDiagram
     AnalyticsService o--> AnalyticsRepository
     AdminBoardService o--> OrderRepository
     AdminBoardService o--> TableService
-    AdminBoardService o--> SettingsRepository
+    AdminBoardService o--> NotificationService
     NotificationService o--> OrderRepository
     NotificationService o--> SettingsRepository
+    NotificationService o--> NotificationReadRepository
     AdminPathPolicy o--> SettingsRepository
 
     ImageStore o--> StorageAdapter
@@ -380,6 +387,11 @@ classDiagram
         + str value
     }
 
+    class NotificationRead {
+        + int admin_user_id
+        + int read_through
+    }
+
     Base <|-- DiningTable
     Base <|-- Category
     Base <|-- MenuItem
@@ -387,7 +399,9 @@ classDiagram
     Base <|-- OrderItem
     Base <|-- AdminUser
     Base <|-- Setting
+    Base <|-- NotificationRead
 
+    AdminUser "1" --> "0..1" NotificationRead : read marker (FK cascade)
     Category "1" --> "*" MenuItem : items / category
     MenuItem "*" --> "1" Category : category_id FK (CASCADE)
     DiningTable "1" --> "*" Order : table_id FK
@@ -404,9 +418,9 @@ classDiagram
 - **Auth/session:** `AdminUser.session_version` + `{uid, sv}` cookie keeps admin sessions revocable; login/password change re-check password hash inside write transactions. `DiningTable.generation` isolates sittings; `orderer_session_id` is the random cookie `sid` of the phone allowed to order; customer cookie `{sid, tid, gen, qr}` is checked against current `qr_token` so QR rotation revokes old cookies without bumping sitting generation.
 - **Money:** all amounts are integer minor units (`*_cents`), displayed as major units with the configurable currency symbol.
 - **Image storage:** `ImageStore` validates/re-encodes uploads via `ImageService` and writes card + thumbnail variants through a `StorageAdapter` (`LocalDiskStorage` or `S3ImageService`); orphan cleanup reconciles referenced `MenuItem.image_file` values against both configured storage and the local upload folder.
-- **Admin path:** `AdminPathPolicy` validates and persists the random or env-configured admin URL prefix; invalid legacy persisted paths regenerate a random path and refresh `admin_path.txt`, while explicit/env invalid paths still raise; `NotificationService` tracks unread orders from a settings read-through marker.
+- **Admin path:** `AdminPathPolicy` validates and persists the random or env-configured admin URL prefix; invalid legacy persisted paths regenerate a random path and refresh `admin_path.txt`, while explicit/env invalid paths still raise; `NotificationService` tracks per-staff unread orders via `NotificationRead` rows (`feed(user_id)`, `mark_all_read(user_id)`), while legacy `notifications_read_through` remains the startup baseline/fallback and new staff rows seed to current `orders.max_id()`.
 - **Configuration & scheduling:** `app/backend/config/` owns shared env helpers and feature-owned startup config seams (`paths`, `secret`, `public_url`, `s3`, `admin`, `bot_blocker`, `rate_limit` (`RateLimitConfig` policies + global ceilings passed to `create_app`/`app.state`), `image_cleanup`, `timezone` (`RESTAURANT_TIMEZONE` → `app.state.restaurant_timezone`, consumed by reports/UI/PDF and scheduler cron), `memcached`, `account_tokens`); scheduler, lock, email, and logging modules own their feature env. `create_app` resolves values once and stores them on `app.state`; jobs read state. `Scheduler` (`app/backend/scheduler.py`) runs `@scheduled` jobs from `app/backend/jobs.py::JOBS` and owns job-lock acquire/release; cron `_current_now` uses the configured restaurant timezone. `JobLock` is an ABC with `FileJobLock` and `MemcachedJobLock` adapters selected by `app/backend/locks/factory.py`; the memcached client is a lazy singleton in `app/backend/config/memcached_client.py`.
-- **Order lifecycle:** `app/backend/models/order_status.py` owns status values, open/finished sets, editable statuses, and transitions. `table_snapshot` is pure; `TableService` read methods share one internal deferred→immediate orchestration and `AdminBoardService` uses deferred snapshots unless `should_release_if_idle` requires `current_table_out` to mutate under `immediate_begin`; `list_tables` batches grouped order loading once. `AdminBoardService.page()/live()` is the only admin-board read interface; legacy test-only `OrderService`/`NotificationService` read methods and `AdminBoardOut` were removed. `request_id` replay uses `orders.request_fingerprint` so same-cart retries survive line edits while different carts/sessions conflict. `migrations.py` schema version 2 adds `idx_orders_status_updated(status, updated_at)` and version 3 adds nullable `orders.request_fingerprint`.
+- **Order lifecycle:** `app/backend/models/order_status.py` owns status values, open/finished sets, editable statuses, and transitions. `table_snapshot` is pure; `TableService` read methods share one internal deferred→immediate orchestration and `AdminBoardService` uses deferred snapshots unless `should_release_if_idle` requires `current_table_out` to mutate under `immediate_begin`; `list_tables` batches grouped order loading once. `AdminBoardService.page(user_id)/live(user_id)` is the only admin-board read interface; legacy test-only `OrderService`/`NotificationService` read methods and `AdminBoardOut` were removed. `request_id` replay uses `orders.request_fingerprint` so same-cart retries survive line edits while different carts/sessions conflict. `migrations.py` schema version 2 adds `idx_orders_status_updated(status, updated_at)`, version 3 adds nullable `orders.request_fingerprint`, and version 4 adds `notification_reads(admin_user_id PK FK admin_users CASCADE, read_through)` for per-staff unread markers.
 - **Web seams:** `app/web/rendering.py` owns template rendering and takes explicit settings (error pages need no database); `app/web/pdf.py` owns PDF responses; `app/web/form_action.py` owns the shared mutation pipeline with `run_action` (parse/log core, method/path + optional `detail` context, failure tracebacks) and `execute_action` (redirect wrapper); `app/web/log_paths.py` sanitizes logged request paths so the admin path becomes `<admin>`; `app/web/edge.py` owns HTTP edge policy, security headers, asset exemptions/cache headers, bot-block logging once per ban, and error-page mapping (including request-validation `422` responses); daily app logs keep `uvicorn.error` tracebacks while `uvicorn.access` is disabled via `app/logging_config.py`; `app/web/dependencies.py` keeps auth, request wiring, URL/form helpers, `rate_limit_response`, and trusted identity rate-limit checks (`get_admin_context`, `require_customer`), including `require_permission`/`require_super_admin`.
 - **Rate limiting:** `app/backend/security/rate_limit_policy.py` owns frozen `RateLimitPolicy`; `RateLimitConfig` owns defaults/`RATE_LIMIT_*` env overrides; `RateLimiter` performs atomic multi-policy fixed windows over one bounded thread-safe `TimedStore` (`update_many`, monotonic expiry, max-entry eviction). Middleware keeps a generous global per-IP `RequestLimiter` ceiling and exempts `/static/` + `/uploads/`; customer session/table-sitting policies apply in `customer_routes.py`; staff/Super Admin user policies apply in `get_admin_context`; `LoginThrottle` keeps IP+normalized-username lockout; invalid QR attempts are IP-limited.
 - **Staff RBAC:** one `AdminUser` table with protected `is_super_admin` flag and one optional `role_id`; `Role` + `RolePermission` store custom roles; `app/backend/security/permissions.py` owns permission IDs, display names, modules, icons, and `permission_catalog()`; `GET /admin/roles/permissions` exposes the catalog to the Super-Admin-only Roles page (`roles.js` renders the grouped accordion). `AuthorizationService` resolves live role permissions, owns the single role-assignability predicate used by both `ensure_can_assign_role` and `assignable_roles`, and checks actor scope; `RoleManagementService` and `UserManagementService` own Super-Admin/role and delegated staff lifecycle; `AuditService` writes `audit_logs` inside mutations; `AccountTokenService` owns single-use hashed activation/reset tokens (stored in `admin_password_resets` with `purpose`) and derives account-email purpose from password state (`purpose_for_password_state`); `UserManagementService` owns the account-email cooldown key (`email_cooldown_key`). Minimal versioned SQLite migrations live in `app/backend/database/migrations.py`.

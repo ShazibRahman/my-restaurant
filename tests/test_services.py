@@ -10,11 +10,16 @@ from pathlib import Path
 from PIL import Image
 
 from app.backend import models
-from app.backend.database import Database
+from app.backend.database import Database, immediate_begin
 from app.backend.exceptions import ConflictError, DomainValidationError, ForbiddenError, NotFoundError
 from app.backend.media import ImageStore
 from datetime import date, datetime, time as dtime, timedelta
 
+from app.backend.repositories import (
+    AdminUserRepository,
+    NotificationReadRepository,
+    SettingsRepository,
+)
 from app.backend.schemas import CategoryIn, ItemIn, SettingsIn, SettingsOut, TableIn
 from app.backend.services import (
     AdminAuthService,
@@ -42,6 +47,17 @@ class ServiceTestBase(unittest.TestCase):
         self.table_svc = TableService(self.session)
         self.order_svc = OrderService(self.session)
 
+    def add_admin(self, username="admin@example.com"):
+        now = int(time.time())
+        user = models.AdminUser(
+            username=username, password_hash="x", is_active=True,
+            created_at=now, session_version=1,
+        )
+        with immediate_begin(self.session):
+            AdminUserRepository(self.session).add_user(user)
+            user_id = user.id
+        return user_id
+
     @staticmethod
     def png_bytes():
         buf = io.BytesIO()
@@ -68,16 +84,17 @@ class AdminLiveTests(ServiceTestBase):
         self.t_id = self.table_svc.create_table(TableIn(name="Table 1"))
         cats = {c.name: c.id for c in self.menu_svc.get_menu(include_hidden=True)}
         self.coke = self.make_item("Coke", "40.00", cats["Beverage"])
+        self.admin_id = self.add_admin("live-admin@example.com")
         self.notifications = NotificationService(self.session)
         self.notifications.ensure_initialized()
 
     def snapshot(self):
-        return AdminBoardService(self.session).live()
+        return AdminBoardService(self.session).live(self.admin_id)
 
     def test_admin_board_service_page_and_live_share_snapshot(self):
         service = AdminBoardService(self.session)
-        page = service.page()
-        live = service.live()
+        page = service.page(self.admin_id)
+        live = service.live(self.admin_id)
         self.assertEqual(page.live.model_dump(), live.model_dump())
         self.assertEqual(page.tables, TableService(self.session).list_tables())
 
@@ -125,31 +142,86 @@ class NotificationServiceTests(ServiceTestBase):
         self.t_id = self.table_svc.create_table(TableIn(name="Table 1"))
         cats = {c.name: c.id for c in self.menu_svc.get_menu(include_hidden=True)}
         self.coke = self.make_item("Coke", "40.00", cats["Beverage"])
+        self.admin_a = self.add_admin("a@example.com")
+        self.admin_b = self.add_admin("b@example.com")
         self.notifications = NotificationService(self.session)
 
     def test_existing_orders_are_marked_read_once_and_new_orders_unread(self):
         first_id = self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
         self.notifications.ensure_initialized()
-        feed = AdminBoardService(self.session).live()
+        feed = AdminBoardService(self.session).live(self.admin_a)
         self.assertEqual((feed.unread_count, len(feed.notifications)), (0, 1))
         self.assertEqual(feed.notifications[0].id, first_id)
 
         second_id = self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
-        feed = AdminBoardService(self.session).live()
+        feed = AdminBoardService(self.session).live(self.admin_a)
         self.assertEqual((feed.unread_count, len(feed.notifications)), (1, 2))
         self.assertEqual(feed.notifications[0].id, second_id)
 
-        self.assertEqual(self.notifications.mark_all_read(), second_id)
-        self.assertEqual(AdminBoardService(self.session).live().unread_count, 0)
+        self.assertEqual(self.notifications.mark_all_read(self.admin_a), second_id)
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_a).unread_count, 0)
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_b).unread_count, 1)
         self.notifications.ensure_initialized()
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_a).unread_count, 0)
         self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
-        self.assertEqual(AdminBoardService(self.session).live().unread_count, 1)
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_a).unread_count, 1)
+
+    def test_ensure_initialized_seeds_missing_rows_and_preserves_user_markers(self):
+        self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
+        self.notifications.ensure_initialized()
+        with self.session.begin():
+            self.assertEqual(
+                NotificationReadRepository(self.session).get_read_through(self.admin_a), 1
+            )
+            self.assertEqual(
+                NotificationReadRepository(self.session).get_read_through(self.admin_b), 1
+            )
+        self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
+        self.assertEqual(self.notifications.mark_all_read(self.admin_a), 2)
+        self.notifications.ensure_initialized()
+        self.admin_c = self.add_admin("c@example.com")
+        self.notifications.ensure_initialized()
+        with self.session.begin():
+            reads = NotificationReadRepository(self.session)
+            self.assertEqual(reads.get_read_through(self.admin_a), 2)
+            self.assertEqual(reads.get_read_through(self.admin_b), 1)
+            self.assertEqual(reads.get_read_through(self.admin_c), 1)
+
+    def test_per_user_mark_all_read_isolates_staff(self):
+        self.notifications.ensure_initialized()
+        order_id = self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_a).unread_count, 1)
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_b).unread_count, 1)
+        self.assertEqual(self.notifications.mark_all_read(self.admin_a), order_id)
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_a).unread_count, 0)
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_b).unread_count, 1)
+        self.assertEqual(self.notifications.mark_all_read(self.admin_b), order_id)
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_a).unread_count, 0)
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_b).unread_count, 0)
+
+    def test_mark_all_read_with_missing_row_uses_legacy_baseline(self):
+        raw_id = self.add_admin("raw@example.com")
+        with immediate_begin(self.session):
+            SettingsRepository(self.session).set(NotificationService.READ_THROUGH_KEY, "99")
+        self.assertEqual(self.notifications.mark_all_read(raw_id), 99)
+        with self.session.begin():
+            self.assertEqual(
+                NotificationReadRepository(self.session).get_read_through(raw_id), 99
+            )
+
+    def test_missing_row_feed_falls_back_to_legacy_baseline(self):
+        self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
+        self.notifications.ensure_initialized()
+        raw_id = self.add_admin("raw2@example.com")
+        self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
+        self.assertEqual(AdminBoardService(self.session).live(raw_id).unread_count, 1)
+        self.assertEqual(AdminBoardService(self.session).live(self.admin_a).unread_count, 1)
 
     def test_recent_notification_history_is_capped(self):
         for _ in range(NotificationService.PAGE_SIZE + 5):
             self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
         self.notifications.ensure_initialized()
-        feed = AdminBoardService(self.session).live()
+        feed = AdminBoardService(self.session).live(self.admin_a)
         self.assertEqual(len(feed.notifications), NotificationService.PAGE_SIZE)
         self.assertEqual(feed.unread_count, 0)
 
@@ -600,6 +672,7 @@ class MenuServiceTests(ServiceTestBase):
         from app.backend.services import AdminBoardService
         from app.backend.services import table_service as table_module
         from app.backend.services import admin_board as board_module
+        from app.backend.services import notification_service as notification_module
         from app.backend.database import immediate_begin as real_immediate
 
         self.table_svc.create_table(TableIn(name="Read Lock Table"))
@@ -611,14 +684,15 @@ class MenuServiceTests(ServiceTestBase):
             return real_immediate(session)
 
         with mock.patch.object(table_module, "immediate_begin", side_effect=record_immediate), \
-                mock.patch.object(board_module, "immediate_begin", side_effect=record_immediate, create=True):
+                mock.patch.object(board_module, "immediate_begin", side_effect=record_immediate, create=True), \
+                mock.patch.object(notification_module, "immediate_begin", side_effect=record_immediate, create=True):
             tables = self.table_svc.list_tables()
             t = tables[0]
             self.table_svc.get_by_token(t.qr_token)
             self.table_svc.get_current(t.id, t.generation)
             board = AdminBoardService(self.session)
-            board.page()
-            board.live()
+            board.page(1)
+            board.live(1)
         self.assertEqual(calls, [])
 
     def test_tables_tokens_orderer_and_sittings(self):
@@ -1158,7 +1232,7 @@ class OrderServiceTests(ServiceTestBase):
             self.order_svc.set_status(oid, "served")
             finished_ids.append(oid)
         active_id = self._place({self.coke: 1})
-        board = AdminBoardService(self.session).page()
+        board = AdminBoardService(self.session).page(1)
         active_ids = [o.id for o in board.active_orders]
         self.assertEqual(active_ids, sorted(active_ids))
         self.assertIn(active_id, active_ids)
