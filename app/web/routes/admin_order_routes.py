@@ -25,7 +25,7 @@ logger = logging.getLogger("restaurant.orders")
 
 @router.get("/orders", dependencies=[Depends(require_permission("orders:view"))])
 def admin_orders(request: Request, ctx: AdminCtx, boards: AdminBoardSvc):
-    view = boards.page()
+    view = boards.page(ctx.admin.id)
     return render_admin(request, ctx, "admin_orders.html", {
         "active_orders": view.active_orders,
         "recent_finished": view.recent_finished,
@@ -36,12 +36,12 @@ def admin_orders(request: Request, ctx: AdminCtx, boards: AdminBoardSvc):
 
 @router.get("/orders/live", dependencies=[Depends(require_permission("orders:view"))])
 def admin_orders_live(ctx: AdminCtx, boards: AdminBoardSvc) -> AdminLiveOut:
-    return boards.live()
+    return boards.live(ctx.admin.id)
 
 
 @router.post("/notifications/read", dependencies=[Depends(require_permission("orders:view"))])
 def admin_notifications_read(ctx: AdminCtx, notifications: NotificationSvc):
-    notifications.mark_all_read()
+    notifications.mark_all_read(ctx.admin.id)
     return Response(status_code=204)
 
 

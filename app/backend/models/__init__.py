@@ -5,6 +5,7 @@ from .base import Base
 from .category import Category
 from .dining_table import DiningTable
 from .menu_item import MAX_ID, MenuItem
+from .notification_read import NotificationRead
 from .order import Order
 from .order_item import OrderItem
 from .order_staff_note import OrderStaffNote
@@ -15,5 +16,5 @@ from .setting import Setting
 
 __all__ = [
     "AdminPasswordReset", "AdminUser", "AuditLog", "Base", "Category", "DiningTable", "MAX_ID", "MenuItem",
-    "Order", "OrderItem", "OrderStaffNote", "OrderStatus", "Role", "RolePermission", "Setting",
+    "NotificationRead", "Order", "OrderItem", "OrderStaffNote", "OrderStatus", "Role", "RolePermission", "Setting",
 ]

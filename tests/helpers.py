@@ -2,8 +2,14 @@ import time
 from pathlib import Path
 
 from app.backend.database import immediate_begin
-from app.backend.models import AdminUser, Role
-from app.backend.repositories import AdminUserRepository, RolePermissionRepository, RoleRepository
+from app.backend.models import AdminUser, NotificationRead, Role
+from app.backend.repositories import (
+    AdminUserRepository,
+    NotificationReadRepository,
+    OrderRepository,
+    RolePermissionRepository,
+    RoleRepository,
+)
 from app.backend.schemas import ItemIn, TableIn
 from app.backend.security import PasswordHasher
 from app.backend.services import MenuService, TableService
@@ -88,4 +94,7 @@ def seed_staff(app, email: str, permissions, *, name: str | None = None,
                 created_at=now,
             )
             AdminUserRepository(session).add_user(user)
+            NotificationReadRepository(session).set_read_through(
+                user.id, OrderRepository(session).max_id()
+            )
             return {"user_id": user.id, "role_id": role.id}

@@ -9,11 +9,15 @@ from app.backend.database import immediate_begin
 from app.backend.exceptions import DomainValidationError, ForbiddenError
 from app.backend.models import AdminUser
 from app.backend.repositories import AdminUserRepository
-from app.backend.schemas import AdminUserOut, RoleIn, StaffUserIn
+from app.backend.schemas import AdminUserOut, ItemIn, RoleIn, StaffUserIn, TableIn
 from app.backend.security import InMemoryResetCooldown
 from app.backend.services import (
     AccountTokenService,
+    MenuService,
+    NotificationService,
+    OrderService,
     RoleManagementService,
+    TableService,
     UserManagementService,
 )
 from tests.fake_email_sender import FakeEmailSender
@@ -91,6 +95,43 @@ class UserManagementServiceTests(unittest.TestCase):
         with self.assertRaises(DomainValidationError):
             self.users.create_user(
                 self.super, StaffUserIn(name="Again", username="asha@example.com", role_id=role.id),
+            )
+
+    def test_new_staff_notification_baseline_starts_at_zero_unread(self):
+        from app.backend.repositories import NotificationReadRepository, OrderRepository
+
+        table_id = TableService(self.session).create_table(TableIn(name="T1"))
+        category_id = MenuService(self.session).get_menu(include_hidden=True)[0].id
+        item_id = MenuService(self.session).save_item(ItemIn(
+            category_id=category_id, name="Coke", description="d",
+            price="40.00", is_veg=True, is_available=True,
+        ))
+        orders = OrderService(self.session)
+        orders.place_order(table_id, 1, "a" * 32, {item_id: 1})
+        notifications = NotificationService(self.session)
+        with self.session.begin():
+            admin_id = AdminUserRepository(self.session).get_super_admin().id
+        self.assertEqual(notifications.mark_all_read(admin_id), 1)
+        role = self._role("Floor", ["orders:view"])
+        created = self.users.create_user(
+            self.super, StaffUserIn(
+                name="Asha", username="asha@example.com", role_id=role.id,
+            ),
+        )
+        with self.session.begin():
+            self.assertEqual(
+                NotificationReadRepository(self.session).get_read_through(created.id), 1,
+            )
+            self.assertEqual(
+                OrderRepository(self.session).max_id(), 1,
+            )
+            self.assertEqual(notifications.feed(created.id).unread, 0)
+        orders.place_order(table_id, 1, "a" * 32, {item_id: 1})
+        with self.session.begin():
+            self.assertEqual(notifications.feed(created.id).unread, 1)
+            self.assertEqual(notifications.feed(admin_id).unread, 1)
+            self.assertEqual(
+                NotificationReadRepository(self.session).get_read_through(admin_id), 1,
             )
 
     def test_email_change_revokes_outstanding_tokens(self):
