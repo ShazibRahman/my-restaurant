@@ -186,6 +186,9 @@ class CustomerAppTests(HttpBase):
         self.assertIn('<input type="hidden" name="version" value="3">', alice.get("/orders").text)
 
     def test_order_request_id_menu_and_replay(self):
+        from app.backend.security import RateLimitPolicy
+        self.app.state.rate_limit_config.order_place_session = RateLimitPolicy("order_place_session", 100, 60)
+        self.app.state.rate_limit_config.order_place_table = RateLimitPolicy("order_place_table", 100, 60)
         alice = self.scan()
         table_id = self.ids["table_id"]
         request_key = f"order-request:{table_id}:1"
@@ -516,6 +519,9 @@ class CustomerAppTests(HttpBase):
         self.assertIn("err=", r.headers["location"])
 
     def test_malicious_cart_and_drink_fields(self):
+        from app.backend.security import RateLimitPolicy
+        self.app.state.rate_limit_config.order_place_session = RateLimitPolicy("order_place_session", 100, 60)
+        self.app.state.rate_limit_config.order_place_table = RateLimitPolicy("order_place_table", 100, 60)
         alice = self.scan()
         for cart in ("not json", "[1,2]", "null", json.dumps({str(self.ids["biryani"]): True}),
                      json.dumps({str(self.ids["biryani"]): "2"}), json.dumps({str(self.ids["biryani"]): 2.5}),

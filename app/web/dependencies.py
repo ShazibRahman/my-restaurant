@@ -1,10 +1,11 @@
 """Web-layer FastAPI dependencies, auth guards, and URL/form helpers."""
 
+import logging
 from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import Depends, Request
-from fastapi.responses import RedirectResponse
+from fastapi import Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.orm import Session
 
 from ..backend.exceptions import AdminAuthError, CustomerAuthError, ForbiddenError
@@ -27,7 +28,9 @@ from .admin_context import AdminContext
 from .admin_session import AdminSession
 from .customer_session import CustomerSession
 from .customer_session_data import CustomerSessionData
-from .rendering import admin_base
+from .rendering import admin_base, render
+
+logger = logging.getLogger("restaurant")
 
 
 def admin_session(request: Request, session: Session) -> AdminUserOut | None:
@@ -57,6 +60,20 @@ def get_admin_context(request: Request, session: DbSession) -> AdminContext:
     if admin is None:
         raise AdminAuthError()
     request.state.admin_user = admin
+    config = request.app.state.rate_limit_config
+    policy = config.super_admin_requests if admin.is_super_admin else config.staff_requests
+    retry_after = request.app.state.rate_limiter.check((policy, f"user:{admin.id}"))
+    if retry_after:
+        client_ip = request.client.host if request.client else "unknown"
+        logger.warning(
+            "%s - rate_limited policy=%s user_id=%s method=%s path=%r retry_after=%s",
+            client_ip, policy.name, admin.id, request.method, request.url.path, retry_after,
+        )
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests — please wait a moment and try again.",
+            headers={"Retry-After": str(retry_after)},
+        )
     settings = SettingsService(session).get_settings()
     with session.begin():
         authz = AuthorizationService(session)
@@ -150,6 +167,19 @@ UserSvc = Annotated[UserManagementService, Depends(get_user_management_service)]
 
 def customer_session(request: Request) -> CustomerSessionData | None:
     return CustomerSession.read(request)
+
+
+def rate_limit_response(request: Request, retry_after: int, *, policy: str) -> Response:
+    client_ip = request.client.host if request.client else "unknown"
+    logger.warning(
+        "%s - rate_limited policy=%s method=%s path=%r retry_after=%s",
+        client_ip, policy, request.method, request.url.path, retry_after,
+    )
+    response = render(request, "error.html", {
+        "message": "Too many requests — please wait a moment and try again.",
+    }, status_code=429)
+    response.headers["Retry-After"] = str(retry_after)
+    return response
 
 
 def require_customer(request: Request, tables: TableService) -> tuple[CustomerSessionData, TableOut]:

@@ -69,11 +69,13 @@ def login(request: Request, session: DbSession, auth: AdminAuthSvc, authz: Authz
             "%s - login_blocked user=%r retry_after=%s",
             client_ip, username.strip().lower() or "(blank)", locked_for,
         )
-        return render(request, "login.html", {
+        response = render(request, "login.html", {
             "configured": configured,
             "username": username,
             "login_error": f"Too many attempts. Please try again in {locked_for} seconds.",
         }, status_code=429)
+        response.headers["Retry-After"] = str(locked_for)
+        return response
     user = auth.start_session(username, password)
     if user is None:
         request.app.state.login_throttle.record_failure(key)

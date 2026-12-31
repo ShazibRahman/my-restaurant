@@ -42,3 +42,20 @@ class TimedStore:
     def delete(self, key: str) -> None:
         with self._lock:
             self._entries.pop(key, None)
+
+    def update_many(self, keys, fn):
+        """Run fn(states, now) -> (result, updates) atomically for several keys."""
+        with self._lock:
+            now = self._clock()
+            self._prune(now)
+            states = {
+                key: (self._entries[key][0] if key in self._entries else None)
+                for key in keys
+            }
+            result, updates = fn(states, now)
+            for key, (value, expires_at) in updates.items():
+                self._entries[key] = (value, expires_at)
+            while len(self._entries) > self.max_entries:
+                oldest = min(self._entries, key=lambda k: self._entries[k][1])
+                self._entries.pop(oldest, None)
+            return result

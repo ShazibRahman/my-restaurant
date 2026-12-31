@@ -27,7 +27,7 @@ Required environment variables (see `.env.example` for all of them):
 | `ADMIN_PASSWORD` | Admin password, minimum 8 characters (used to create the first admin) |
 | `PUBLIC_BASE_URL` | Base URL for QR links, e.g. `https://restaurant.example.com` or `http://localhost:8765` |
 
-Optional variables: `FORWARDED_ALLOW_IPS` (reverse proxy IP allowed to send `X-Forwarded-For`; defaults/falls back to loopback-safe `127.0.0.1`; set this to your proxy's IP or subnet), `ADMIN_PATH` (fixed admin URL path; empty = random), `ADMIN_RESET_PASSWORD` (set to `1` once to reset the admin password, then unset), `SECRET_KEY` (cookie signing key ≥ 32 chars; empty = auto-generated in `data/secret.key`), `EMAIL_BACKEND` (`disabled` default or `smtp`), `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`, `SMTP_STARTTLS`, `SMTP_USE_SSL`, `EMAIL_CATEGORY_HEADER`, `EMAIL_CATEGORY`, `S3_BASE_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`, `S3_PUBLIC_BASE_URL`, `S3_PREFIX`, `LOG_LEVEL`, `LOG_RETENTION_DAYS`, `IMAGE_CLEANUP_ENABLED` (off when unset), `IMAGE_CLEANUP_CRON`, `IMAGE_CLEANUP_GRACE_SECONDS`, `RESTAURANT_TIMEZONE` (`Asia/Kolkata` default; IANA timezone name for reports, receipt/UI times, and scheduler cron evaluation). `scripts/service.sh` also reads `FORWARDED_ALLOW_IPS` from `.env` when it is not already set in the environment, so proxy IP settings and Uvicorn `--forwarded-allow-ips` stay aligned; real environment variables win over `.env`.
+Optional variables: `FORWARDED_ALLOW_IPS` (reverse proxy IP allowed to send `X-Forwarded-For`; defaults/falls back to loopback-safe `127.0.0.1`; set this to your proxy's IP or subnet), `RATE_LIMIT_*` policy overrides (see `.env.example` and **Rate limiting**), `ADMIN_PATH` (fixed admin URL path; empty = random), `ADMIN_RESET_PASSWORD` (set to `1` once to reset the admin password, then unset), `SECRET_KEY` (cookie signing key ≥ 32 chars; empty = auto-generated in `data/secret.key`), `EMAIL_BACKEND` (`disabled` default or `smtp`), `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`, `SMTP_STARTTLS`, `SMTP_USE_SSL`, `EMAIL_CATEGORY_HEADER`, `EMAIL_CATEGORY`, `S3_BASE_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`, `S3_PUBLIC_BASE_URL`, `S3_PREFIX`, `LOG_LEVEL`, `LOG_RETENTION_DAYS`, `IMAGE_CLEANUP_ENABLED` (off when unset), `IMAGE_CLEANUP_CRON`, `IMAGE_CLEANUP_GRACE_SECONDS`, `RESTAURANT_TIMEZONE` (`Asia/Kolkata` default; IANA timezone name for reports, receipt/UI times, and scheduler cron evaluation). `scripts/service.sh` also reads `FORWARDED_ALLOW_IPS` from `.env` when it is not already set in the environment, so proxy IP settings and Uvicorn `--forwarded-allow-ips` stay aligned; real environment variables win over `.env`.
 
 Environment parsing lives in one owning seam per feature under `app/backend/config/` (paths, secret, public URL, admin, bot blocker, S3, image cleanup, timezone, memcached, account tokens) plus the scheduler, lock, email, and logging config modules. Startup resolves values once; `app/main.py` and services do not read environment variables directly.
 
@@ -56,9 +56,28 @@ The admin panel lives at a **random, unguessable path** generated on first run (
 - Read your panel path: `cat data/admin_path.txt`
 - To choose a fixed path: `export ADMIN_PATH="/my-back-office-7x2k"` before starting. The chosen path is persisted; removing `ADMIN_PATH` later keeps the stored path (set a new `ADMIN_PATH` to rotate it). If a legacy persisted path becomes invalid (dot segments or reserved route collision), startup logs a warning and regenerates a random path instead of failing.
 - Open `http://<server>:8765<ADMIN_PATH>/login` to sign in. The first run creates the preconfigured **Super Admin** from `ADMIN_USERNAME` / `ADMIN_PASSWORD`; the password is stored as an **Argon2id** hash. Additional staff accounts are created disabled in **Users**, assigned one role, then enabled.
-- Security: failed logins lock that IP+username temporarily (5 failures → 5-minute lock), signed HttpOnly cookies carry a session version, and every non-asset request passes through an in-memory per-IP rate limiter (`429` with `Retry-After` when exceeded). Static and uploaded assets are exempt from bot/rate blocking so a shared-NAT ban does not break pages; dynamic responses send `Cache-Control: no-store`. One admin account is allowed per browser session: while signed in, logging into a different account is rejected until sign-out. Sign out and sign out all devices both revoke the server-side admin session version for the current account; other staff accounts stay signed in. Super Admin can change their own password in **Settings → Account security** (signs out other devices); other staff cannot self-reset or self-change passwords.
+- Security: failed logins lock that IP+username temporarily (5 failures → 5-minute lock), signed HttpOnly cookies carry a session version, and requests use centralized identity-aware rate limits (`429` with `Retry-After` when exceeded): customer sessions/table sittings, staff/Super Admin user IDs, login IP+username, invalid QR IPs, plus a generous global per-IP safety ceiling for unauthenticated/write traffic. Static and uploaded assets are exempt from bot/rate blocking so a shared-NAT ban does not break pages; dynamic responses send `Cache-Control: no-store`; identities come only from backend session/auth data, never client-supplied fields. One admin account is allowed per browser session: while signed in, logging into a different account is rejected until sign-out. Sign out and sign out all devices both revoke the server-side admin session version for the current account; other staff accounts stay signed in. Super Admin can change their own password in **Settings → Account security** (signs out other devices); other staff cannot self-reset or self-change passwords.
 - Interface: shared design tokens live in `app/web/static/style.css`; the admin shell has a collapsible grouped sidebar with icons, mobile drawer, consistent forms/tables/empty/error states. Role permissions are rendered from the backend permission catalog (`GET /admin/roles/permissions`) in a grouped accordion with select-all and selected counters; Users is a compact row table with pencil edit dialogs, colored enable/disable switches, and icon delete actions; Roles uses compact single-line rows with one shared create/edit dialog and collapsed permission modules that expand into a compact 2-column checkbox grid; customer pages use a mobile-first menu, sticky category navigation, and a fixed cart bar.
 - Forgot the password? Restart once with `ADMIN_RESET_PASSWORD=1` and a new `ADMIN_PASSWORD` env value to reset it. Unset `ADMIN_RESET_PASSWORD` afterwards.
+
+### Rate limiting
+
+Initial in-memory single-worker policies (configurable via `RATE_LIMIT_*` env variables in `.env.example`):
+
+| Operation | Identity | Limit / window |
+|---|---|---:|
+| Customer menu access (`GET /menu`) | customer session ID | 60 / 1 minute |
+| Customer order placement (`POST /orders`) | customer session ID **and** table sitting | 3/session and 10/table sitting / 1 minute |
+| Customer order modifications | customer session ID **and** table sitting | 30/session and 60/table sitting / 1 minute |
+| Staff requests | authenticated staff user ID | 120 / 1 minute |
+| Super Admin requests | authenticated Super Admin user ID | 120 / 1 minute |
+| Failed login attempts | IP + normalized username | 5 / 5 minutes (then 5-minute lockout; existing throttle behavior) |
+| Invalid QR attempts | IP | 10 / 1 minute |
+
+- Dual order limits are atomic: a denied request does not consume the other bucket, and the response returns the largest applicable `Retry-After`.
+- Customers sharing restaurant Wi-Fi have independent session/table buckets; IP limits remain for login failures, invalid QR scans, and the global safety ceiling.
+- `request.client.host` is used after Uvicorn's trusted proxy handling (`FORWARDED_ALLOW_IPS`); arbitrary `X-Forwarded-For` headers are never parsed manually.
+- Counters use `time.monotonic()`, thread-safe atomic updates, automatic expiry/pruning, and a bounded key store. They reset on restart and are single-worker only.
 
 ### Admin email login & password reset
 
@@ -176,14 +195,14 @@ The service wrapper runs **one** uvicorn worker:
 
 - One worker already handles concurrent requests through FastAPI's threadpool, and SQLite serializes writes anyway.
 - SQLite business transactions (`BEGIN IMMEDIATE`), single-admin-session (`session_version`), secret key and admin path are safe across multiple worker processes (settings are read fresh from the DB, no stale in-process cache).
-- **Known multi-worker caveat:** the per-IP request limiter and failed-login throttle are in-memory, so with `--workers N` each worker keeps its own counters (effective limits × N and login lockouts per worker). For shared limits across workers you would need Redis/DB-backed limiters. Keep `--workers 1`.
+- **Known multi-worker caveat:** all in-memory rate limiters, failed-login throttle, bot blocker, and cooldowns are per worker, so with `--workers N` each worker keeps its own counters (effective limits × N and lockouts per worker). For shared limits across workers you would need memcached/Redis/DB-backed limiters. Keep `--workers 1`.
 - **Production TLS:** serve over HTTPS with `PUBLIC_BASE_URL` set to the real domain/LAN URL; the reverse proxy must send `X-Forwarded-Proto: https`, and `FORWARDED_ALLOW_IPS` must equal the proxy IP. Session cookies become `Secure` only when the resolved request scheme is `https`; HSTS is emitted by the app but browsers honor it only over HTTPS.
 
 ## Accepted operational risks
 
 - **Single admin:** notification read state is shared for the one admin account; do not reuse the app with multiple independent admin accounts.
 - **Leaked QR access:** anyone holding a printed table QR can view that table's current sitting orders/bill until staff **Close table** or **Rotate QR** (emergency only). Reset orderer only frees the ordering slot; it does not permanently block the old phone from ordering again.
-- **Order caps:** an orderer can place orders up to 50 lines × qty 20 × price cap ₹100,000 and 60 writes/minute/IP. Staff can cancel orders or close the table; no automatic per-table cap is implemented.
+- **Order caps:** an orderer can place orders up to 50 lines × qty 20 × price cap ₹100,000 and 60 writes/minute/IP, plus identity limits (3 placements/session, 10/table sitting; 30/60 modifications per minute). Staff can cancel orders or close the table; no automatic per-table cap is implemented.
 - **Login throttle:** keyed by IP+username in memory (capped/pruned). A distributed brute force across many IPs bypasses the per-IP lock; the admin password must remain strong and `ADMIN_RESET_PASSWORD` must be unset after use. Memory is cleared on restart.
 
 ## Tests

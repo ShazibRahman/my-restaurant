@@ -16,6 +16,7 @@ from ..dependencies import (
     customer_session,
     form_dict,
     parse_version,
+    rate_limit_response,
     redirect_to,
     require_customer,
 )
@@ -41,8 +42,13 @@ def landing(request: Request, tables: TableSvc, orders: OrderSvc):
 def scan_table(request: Request, token: str, tables: TableSvc, orders: OrderSvc):
     table = tables.get_by_token(token)
     if table is None:
-        logger.warning("qr_scan_invalid client=%s",
-                       request.client.host if request.client else "unknown")
+        client_ip = request.client.host if request.client else "unknown"
+        retry_after = request.app.state.rate_limiter.check(
+            (request.app.state.rate_limit_config.invalid_qr, f"ip:{client_ip}")
+        )
+        if retry_after:
+            return rate_limit_response(request, retry_after, policy="invalid_qr")
+        logger.warning("qr_scan_invalid client=%s", client_ip)
         return render(
             request, "error.html",
             {"message": "That QR code is not valid. Please ask staff for help."}, status_code=404,
@@ -61,6 +67,11 @@ def scan_table(request: Request, token: str, tables: TableSvc, orders: OrderSvc)
 def menu(request: Request, tables: TableSvc, menus: MenuSvc, orders: OrderSvc,
          settings: SettingsSvc):
     sess, table = require_customer(request, tables)
+    retry_after = request.app.state.rate_limiter.check(
+        (request.app.state.rate_limit_config.customer_menu, f"cust:{sess.sid}")
+    )
+    if retry_after:
+        return rate_limit_response(request, retry_after, policy="customer_menu")
     page = orders.get_customer_orders(table.id, table.generation, sess.sid)
     return render(request, "menu.html", {
         "menu": menus.get_menu(include_hidden=False),
@@ -74,6 +85,13 @@ def menu(request: Request, tables: TableSvc, menus: MenuSvc, orders: OrderSvc,
 def place_order(request: Request, tables: TableSvc, orders: OrderSvc, cart: str = Form(...),
                 request_id: str = Form("")):
     sess, table = require_customer(request, tables)
+    config = request.app.state.rate_limit_config
+    retry_after = request.app.state.rate_limiter.check(
+        (config.order_place_session, f"cust:{sess.sid}"),
+        (config.order_place_table, f"table:{table.id}:{table.generation}"),
+    )
+    if retry_after:
+        return rate_limit_response(request, retry_after, policy="order_place")
 
     def parse():
         return CartOrderIn(items=cart, request_id=request_id)
@@ -128,6 +146,13 @@ def download_receipt(request: Request, order_id: int, tables: TableSvc, orders: 
 def update_order_items(request: Request, order_id: int, tables: TableSvc, orders: OrderSvc,
                        form: dict = Depends(form_dict)):
     sess, table = require_customer(request, tables)
+    config = request.app.state.rate_limit_config
+    retry_after = request.app.state.rate_limiter.check(
+        (config.order_modify_session, f"cust:{sess.sid}"),
+        (config.order_modify_table, f"table:{table.id}:{table.generation}"),
+    )
+    if retry_after:
+        return rate_limit_response(request, retry_after, policy="order_modify")
 
     def parse():
         return ItemsUpdateIn(items=form)
@@ -148,6 +173,13 @@ def update_order_items(request: Request, order_id: int, tables: TableSvc, orders
 def delete_order_item(request: Request, order_id: int, item_id: int, tables: TableSvc, orders: OrderSvc,
                       version: str | None = Form(None)):
     sess, table = require_customer(request, tables)
+    config = request.app.state.rate_limit_config
+    retry_after = request.app.state.rate_limiter.check(
+        (config.order_modify_session, f"cust:{sess.sid}"),
+        (config.order_modify_table, f"table:{table.id}:{table.generation}"),
+    )
+    if retry_after:
+        return rate_limit_response(request, retry_after, policy="order_modify")
 
     def action(_data):
         orders.customer_delete_order_item(

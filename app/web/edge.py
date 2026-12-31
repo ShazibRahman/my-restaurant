@@ -215,7 +215,8 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
             )
         if exc.status_code in (403, 404) and request.method in ("GET", "HEAD"):
             return _error_page(request, exc.status_code, str(exc.detail))
-        return PlainTextResponse(str(exc.detail), status_code=exc.status_code)
+        headers = exc.headers if isinstance(exc, StarletteHTTPException) else None
+        return PlainTextResponse(str(exc.detail), status_code=exc.status_code, headers=headers)
 
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon():

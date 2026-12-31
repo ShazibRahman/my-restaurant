@@ -12,6 +12,7 @@ from .backend.config.bot_blocker import BotBlockerConfig
 from .backend.config.image_cleanup import image_cleanup_grace_seconds
 from .backend.config.paths import resolve_db_path, resolve_upload_dir
 from .backend.config.public_url import resolve_public_base_url, valid_public_base_url
+from .backend.config.rate_limit import RateLimitConfig
 from .backend.config.s3 import build_s3_image_service
 from .backend.config.timezone import restaurant_timezone
 from .backend.config.secret import resolve_secret_key
@@ -21,7 +22,7 @@ from .backend.jobs import JOBS
 from .backend.locks import build_job_lock_from_env
 from .backend.media import ImageStore
 from .backend.scheduler import Scheduler
-from .backend.security import BotBlocker, InMemoryResetCooldown, LoginThrottle, RequestLimiter
+from .backend.security import BotBlocker, InMemoryResetCooldown, LoginThrottle, RateLimiter, RequestLimiter
 from .backend.services import AdminAuthService, NotificationService
 from .backend.services.admin_path_policy import AdminPathPolicy, router_prefixes
 from .web.rendering import STATIC_DIR, templates_for
@@ -56,6 +57,7 @@ def create_app(
     s3_image_service=_UNSET,
     email_sender=_UNSET,
     reset_cooldown=_UNSET,
+    rate_limit_config: RateLimitConfig | None = None,
 ) -> FastAPI:
     resolved_db = resolve_db_path(db_path)
     resolved_uploads = resolve_upload_dir(upload_dir)
@@ -69,8 +71,19 @@ def create_app(
     s3_origins = app.state.image_store.origins()
     app.state.secret_key = key
     admin_config = AdminConfig.from_env(username=admin_username, password=admin_password)
-    app.state.login_throttle = LoginThrottle()
-    app.state.request_limiter = RequestLimiter()
+    resolved_rate_limit = rate_limit_config or RateLimitConfig.from_env()
+    app.state.rate_limit_config = resolved_rate_limit
+    app.state.rate_limiter = RateLimiter(max_entries=resolved_rate_limit.max_entries)
+    app.state.login_throttle = LoginThrottle(
+        max_attempts=resolved_rate_limit.failed_login_limit,
+        window_seconds=resolved_rate_limit.failed_login_window_seconds,
+        lock_seconds=resolved_rate_limit.failed_login_lock_seconds,
+    )
+    app.state.request_limiter = RequestLimiter(
+        limit=resolved_rate_limit.global_read_limit,
+        write_limit=resolved_rate_limit.global_write_limit,
+        window_seconds=resolved_rate_limit.global_window_seconds,
+    )
     bot_config = BotBlockerConfig.from_env()
     app.state.bot_blocker = BotBlocker(
         threshold=bot_config.threshold,
