@@ -35,20 +35,31 @@ def admin_role_create(request: Request, ctx: AdminCtx, roles: RoleSvc,
                       permissions: list[str] = Form([])):
     path = admin_url(request, "/roles")
 
+    created = {}
+
     def parse():
         return RoleIn(name=name, description=description, permissions=permissions)
 
     def action(data):
         client_ip = request.client.host if request.client else None
-        roles.create_role(
+        created["role"] = roles.create_role(
             ctx.admin, data, client_ip=client_ip,
             user_agent=request.headers.get("user-agent"),
+        )
+
+    def detail():
+        role = created.get("role")
+        if role is None:
+            return f"name={name!r} permission_count={len(permissions)}"
+        return (
+            f"role_id={role.id} name={role.name!r} "
+            f"permission_count={len(role.permissions)}"
         )
 
     return execute_action(
         request, event="role_created", parse=parse, action=action,
         ok_path=path, ok_message="Role created.", error_path=path,
-        actor=ctx.admin.username, log=logger,
+        actor=ctx.admin.username, log=logger, detail=detail,
     )
 
 
@@ -58,20 +69,31 @@ def admin_role_update(request: Request, ctx: AdminCtx, role_id: int, roles: Role
                       permissions: list[str] = Form([])):
     path = admin_url(request, "/roles")
 
+    updated = {}
+
     def parse():
         return RoleIn(name=name, description=description, permissions=permissions)
 
     def action(data):
         client_ip = request.client.host if request.client else None
-        roles.update_role(
+        updated["role"] = roles.update_role(
             ctx.admin, role_id, data, client_ip=client_ip,
             user_agent=request.headers.get("user-agent"),
+        )
+
+    def detail():
+        role = updated.get("role")
+        if role is None:
+            return f"role_id={role_id} name={name!r} permission_count={len(permissions)}"
+        return (
+            f"role_id={role.id} name={role.name!r} "
+            f"permission_count={len(role.permissions)}"
         )
 
     return execute_action(
         request, event="role_updated", parse=parse, action=action,
         ok_path=path, ok_message="Role updated.", error_path=path,
-        actor=ctx.admin.username, log=logger,
+        actor=ctx.admin.username, log=logger, detail=detail,
     )
 
 
@@ -89,5 +111,5 @@ def admin_role_delete(request: Request, ctx: AdminCtx, role_id: int, roles: Role
     return execute_action(
         request, action=action, event="role_deleted",
         ok_path=path, ok_message="Role deleted.", error_path=path,
-        actor=ctx.admin.username, log=logger,
+        actor=ctx.admin.username, log=logger, detail=f"role_id={role_id}",
     )

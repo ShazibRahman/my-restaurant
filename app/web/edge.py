@@ -19,6 +19,7 @@ from ..backend.exceptions import (
     NotFoundError,
 )
 from ..backend.security import RequestBodyLimitMiddleware
+from .log_paths import safe_log_path
 from .rendering import render
 
 logger = logging.getLogger("restaurant")
@@ -55,6 +56,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
     @app.middleware("http")
     async def limit_and_headers(request: Request, call_next):
         path = request.url.path
+        log_path = safe_log_path(request)
         exempt = path.startswith(("/static/", "/uploads/"))
         cache_control = None if exempt else "no-store"
         content_length = request.headers.get("content-length")
@@ -64,7 +66,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                 logger.warning(
                     "%s - request_too_large method=%s path=%r content_length=%s",
                     request.client.host if request.client else "unknown",
-                    request.method, path, content_length,
+                    request.method, log_path, content_length,
                 )
                 return _security_headers(
                     PlainTextResponse("Request body too large.", status_code=413),
@@ -75,19 +77,15 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         if bot_blocker is not None and not exempt:
             blocked_for = bot_blocker.blocked_for(client_ip)
             if blocked_for:
-                logger.warning(
-                    "%s - bot_blocked method=%s path=%r retry_after=%s",
-                    client_ip, request.method, path, blocked_for,
-                )
                 return _rate_limit_plain_response(blocked_for, cache_control=cache_control)
         if not exempt:
             retry_after = request.app.state.request_limiter.check(
                 client_ip, is_write=request.method not in ("GET", "HEAD", "OPTIONS")
             )
             if retry_after:
-                logger.warning(
+                logger.debug(
                     "%s - rate_limited method=%s path=%r retry_after=%s",
-                    client_ip, request.method, path, retry_after,
+                    client_ip, request.method, log_path, retry_after,
                 )
                 return _rate_limit_plain_response(retry_after, cache_control=cache_control)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
@@ -103,7 +101,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                 if origin_netloc not in trusted:
                     logger.warning(
                         "%s - csrf_blocked method=%s path=%r origin=%r",
-                        client_ip, request.method, path, origin_netloc,
+                        client_ip, request.method, log_path, origin_netloc,
                     )
                     return _security_headers(
                         PlainTextResponse("Cross-site request blocked.", status_code=403),
@@ -111,11 +109,13 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
                     )
         response = await call_next(request)
         if response.status_code == 404 and bot_blocker is not None and not exempt:
-            retry_after = bot_blocker.record_404(client_ip, path)
+            retry_after = bot_blocker.record_404(client_ip, log_path)
             if retry_after:
                 logger.warning(
-                    "%s - bot_blocked method=%s path=%r retry_after=%s",
-                    client_ip, request.method, path, retry_after,
+                    "%s - bot_blocked surface=edge method=%s path=%r retry_after=%s "
+                    "threshold=%s window_seconds=%s ban_seconds=%s",
+                    client_ip, request.method, log_path, retry_after,
+                    bot_blocker.threshold, bot_blocker.window_seconds, bot_blocker.ban_seconds,
                 )
                 return _rate_limit_plain_response(retry_after, cache_control=cache_control)
         if path.startswith("/static/") and path.endswith((".js", ".css")):
@@ -130,7 +130,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         logger.info(
             "%s - customer_auth_denied reason=%s method=%s path=%r",
             request.client.host if request.client else "unknown",
-            exc.reason, request.method, request.url.path,
+            exc.reason, request.method, safe_log_path(request),
         )
         if exc.reason == "login" and request.method in ("GET", "HEAD"):
             return RedirectResponse("/", status_code=303)
@@ -147,7 +147,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         logger.warning(
             "%s - admin_auth_required method=%s path=%r",
             request.client.host if request.client else "unknown",
-            request.method, request.url.path,
+            request.method, safe_log_path(request),
         )
         if request.method in ("GET", "HEAD"):
             return RedirectResponse(request.app.state.admin_path + "/login", status_code=303)
@@ -158,16 +158,18 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         logger.info(
             "%s - not_found method=%s path=%r detail=%s",
             request.client.host if request.client else "unknown",
-            request.method, request.url.path, str(exc) or "Not found.",
+            request.method, safe_log_path(request), str(exc) or "Not found.",
         )
         return _error_page(request, 404, str(exc) or "Not found.")
 
     @app.exception_handler(ForbiddenError)
     async def forbidden_handler(request: Request, exc: ForbiddenError):
+        admin = getattr(request.state, "admin_user", None)
+        user = getattr(admin, "username", None) or "unknown"
         logger.warning(
-            "%s - forbidden method=%s path=%r detail=%s",
+            "%s - forbidden method=%s path=%r detail=%s user=%r",
             request.client.host if request.client else "unknown",
-            request.method, request.url.path, str(exc) or "Not allowed.",
+            request.method, safe_log_path(request), str(exc) or "Not allowed.", user,
         )
         return _error_page(request, 403, str(exc) or "Not allowed.")
 
@@ -176,7 +178,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         logger.info(
             "%s - conflict method=%s path=%r detail=%s",
             request.client.host if request.client else "unknown",
-            request.method, request.url.path,
+            request.method, safe_log_path(request),
             str(exc) or "That is not possible right now.",
         )
         return _error_page(request, 409, str(exc) or "That is not possible right now.")
@@ -186,7 +188,7 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         logger.info(
             "%s - validation_failed method=%s path=%r detail=%s",
             request.client.host if request.client else "unknown",
-            request.method, request.url.path, str(exc) or "Invalid input.",
+            request.method, safe_log_path(request), str(exc) or "Invalid input.",
         )
         return _error_page(request, 400, str(exc) or "Invalid input.")
 
@@ -195,18 +197,17 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         logger.info(
             "%s - request_invalid method=%s path=%r",
             request.client.host if request.client else "unknown",
-            request.method, request.url.path,
+            request.method, safe_log_path(request),
         )
         return _error_page(request, 422, "Invalid request. Check the details and try again.")
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):
-        if exc.status_code >= 400:
-            log = logger.info if exc.status_code == 404 else logger.warning
-            log(
+        if exc.status_code >= 400 and exc.status_code != 404:
+            logger.warning(
                 "%s - http_error status=%s method=%s path=%r",
                 request.client.host if request.client else "unknown",
-                exc.status_code, request.method, request.url.path,
+                exc.status_code, request.method, safe_log_path(request),
             )
         if exc.status_code in (403, 404) and request.method in ("GET", "HEAD"):
             return _error_page(request, exc.status_code, str(exc.detail))

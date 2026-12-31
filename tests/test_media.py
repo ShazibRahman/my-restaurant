@@ -191,6 +191,33 @@ class MediaTests(unittest.TestCase):
         root = ET.fromstring(svg)
         self.assertTrue(root.tag.endswith("svg"))
 
+    def test_image_remove_failure_is_logged(self):
+        class FailingStorage:
+            name = "local"
+
+            def delete(self, filename):
+                raise OSError("disk full")
+
+        store = ImageStore(self.dir)
+        store.storage = FailingStorage()
+        filename = "a" * 32 + ".jpg"
+        with self.assertLogs("restaurant.media", level="WARNING") as logs:
+            store.remove(filename)
+        output = "\n".join(logs.output)
+        self.assertIn("image_delete_failed adapter=local", output)
+        self.assertIn("disk full", output)
+
+    def test_local_list_files_failure_is_logged_and_returns_empty(self):
+        from app.backend.media.local_disk_storage import LocalDiskStorage
+
+        storage = LocalDiskStorage(self.dir)
+        with mock.patch.object(Path, "iterdir", side_effect=OSError("permission denied")):
+            with self.assertLogs("restaurant.media", level="WARNING") as logs:
+                self.assertEqual(storage.list_files(), [])
+        output = "\n".join(logs.output)
+        self.assertIn("local_list_failed", output)
+        self.assertIn("permission denied", output)
+
 
 if __name__ == "__main__":
     unittest.main()

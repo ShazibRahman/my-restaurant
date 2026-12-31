@@ -1,8 +1,11 @@
 """Local-disk storage adapter for menu images."""
 
+import logging
 from pathlib import Path
 
 from .image_service import is_managed_image_name, thumb_name
+
+logger = logging.getLogger("restaurant.media")
 
 
 class LocalDiskStorage:
@@ -23,7 +26,8 @@ class LocalDiskStorage:
             return []
         try:
             paths = list(self.upload_dir.iterdir())
-        except OSError:
+        except OSError as exc:
+            logger.warning("local_list_failed dir=%s error=%s", self.upload_dir, exc)
             return []
         files: list[tuple[str, float | None]] = []
         for path in paths:

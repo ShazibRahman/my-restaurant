@@ -28,6 +28,7 @@ from .admin_context import AdminContext
 from .admin_session import AdminSession
 from .customer_session import CustomerSession
 from .customer_session_data import CustomerSessionData
+from .log_paths import safe_log_path
 from .rendering import admin_base, render
 
 logger = logging.getLogger("restaurant")
@@ -67,7 +68,7 @@ def get_admin_context(request: Request, session: DbSession) -> AdminContext:
         client_ip = request.client.host if request.client else "unknown"
         logger.warning(
             "%s - rate_limited policy=%s user_id=%s method=%s path=%r retry_after=%s",
-            client_ip, policy.name, admin.id, request.method, request.url.path, retry_after,
+            client_ip, policy.name, admin.id, request.method, safe_log_path(request), retry_after,
         )
         raise HTTPException(
             status_code=429,
@@ -173,7 +174,7 @@ def rate_limit_response(request: Request, retry_after: int, *, policy: str) -> R
     client_ip = request.client.host if request.client else "unknown"
     logger.warning(
         "%s - rate_limited policy=%s method=%s path=%r retry_after=%s",
-        client_ip, policy, request.method, request.url.path, retry_after,
+        client_ip, policy, request.method, safe_log_path(request), retry_after,
     )
     response = render(request, "error.html", {
         "message": "Too many requests — please wait a moment and try again.",

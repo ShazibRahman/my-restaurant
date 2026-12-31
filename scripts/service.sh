@@ -29,6 +29,7 @@ PROXY_IPS="${FORWARDED_ALLOW_IPS:-127.0.0.1}"
 CMD=(
   "$ROOT/.venv/bin/uvicorn" main:app
   --host 0.0.0.0 --port 8765 --workers 1
+  --no-access-log
   --proxy-headers --forwarded-allow-ips="$PROXY_IPS"
 )
 

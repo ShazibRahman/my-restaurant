@@ -697,8 +697,14 @@ class OrderServiceTests(ServiceTestBase):
         rid = "c" * 32
         oid = self.order_svc.place_order(self.t_id, 1, sid, {self.coke: 1}, request_id=rid)
         before_page = self.order_svc.get_customer_orders(self.t_id, 1, sid)
-        replay_id = self.order_svc.place_order(self.t_id, 1, sid, {self.coke: 1}, request_id=rid)
+        with self.assertLogs("restaurant.orders", level="INFO") as logs:
+            replay_id = self.order_svc.place_order(self.t_id, 1, sid, {self.coke: 1}, request_id=rid)
         self.assertEqual(replay_id, oid)
+        output = "\n".join(logs.output)
+        self.assertIn("order_place_duplicate", output)
+        self.assertIn(f"order_id={oid}", output)
+        self.assertIn("request_id_present=True", output)
+        self.assertIn("cust_sid=aaaaaaaa", output)
         after_page = self.order_svc.get_customer_orders(self.t_id, 1, sid)
         self.assertEqual(len(after_page.orders), 1)
         self.assertEqual(after_page.bill_total_cents, before_page.bill_total_cents)

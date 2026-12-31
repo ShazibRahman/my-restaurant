@@ -33,16 +33,21 @@ def admin_tables(request: Request, ctx: AdminCtx, tables: TableSvc):
 def admin_table_create(request: Request, ctx: AdminCtx, tables: TableSvc, name: str = Form("")):
     path = admin_url(request, "/tables")
 
+    created = {}
+
     def parse():
         return TableIn(name=name)
 
     def action(data):
-        tables.create_table(data)
+        created["table_id"] = tables.create_table(data)
+
+    def detail():
+        return f"table_id={created.get('table_id', 'unknown')} name={name!r}"
 
     return execute_action(
         request, event="table_created", parse=parse, action=action,
         ok_path=path, ok_message="Table added.", error_path=path, actor=ctx.admin.username,
-        log=logger,
+        log=logger, detail=detail,
     )
 
 
@@ -50,14 +55,16 @@ def admin_table_create(request: Request, ctx: AdminCtx, tables: TableSvc, name: 
 def admin_table_reset_orderer(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                               return_to: str = Form(""), generation: str | None = Form(None)):
     target = safe_return_to(request, return_to)
+    expected = parse_version(generation)
 
     def action(_data):
-        tables.reset_orderer(table_id, expected_generation=parse_version(generation))
+        tables.reset_orderer(table_id, expected_generation=expected)
 
     return execute_action(
         request, event="table_orderer_reset", action=action,
         ok_path=target, ok_message="Table orderer reset.", error_path=target,
         actor=ctx.admin.username, log=logger,
+        detail=f"table_id={table_id} expected_generation={expected}",
     )
 
 
@@ -65,14 +72,16 @@ def admin_table_reset_orderer(request: Request, ctx: AdminCtx, table_id: int, ta
 def admin_table_close(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                       return_to: str = Form(""), generation: str | None = Form(None)):
     target = safe_return_to(request, return_to)
+    expected = parse_version(generation)
 
     def action(_data):
-        tables.close_table(table_id, expected_generation=parse_version(generation))
+        tables.close_table(table_id, expected_generation=expected)
 
     return execute_action(
         request, event="table_closed", action=action,
         ok_path=target, ok_message="Table closed for a new group.", error_path=target,
         actor=ctx.admin.username, log=logger,
+        detail=f"table_id={table_id} expected_generation={expected}",
     )
 
 
@@ -80,14 +89,16 @@ def admin_table_close(request: Request, ctx: AdminCtx, table_id: int, tables: Ta
 def admin_table_rotate_qr(request: Request, ctx: AdminCtx, table_id: int, tables: TableSvc,
                           generation: str | None = Form(None)):
     path = admin_url(request, "/tables")
+    expected = parse_version(generation)
 
     def action(_data):
-        tables.rotate_qr(table_id, expected_generation=parse_version(generation))
+        tables.rotate_qr(table_id, expected_generation=expected)
 
     return execute_action(
         request, event="table_qr_rotated", action=action,
         ok_path=path, ok_message="QR rotated — reprint this table's new QR.", error_path=path,
         actor=ctx.admin.username, log=logger,
+        detail=f"table_id={table_id} expected_generation={expected}",
     )
 
 

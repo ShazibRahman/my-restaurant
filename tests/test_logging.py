@@ -1,14 +1,13 @@
 import logging
-import os
 import re
 import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
-from unittest import mock
+from types import SimpleNamespace
 
 from app.logging_config import create_file_handler, setup_logging
-from app.logging_filters import AccessLogSkipFilter
+from app.web.log_paths import safe_log_path
 
 
 class LoggingConfigTests(unittest.TestCase):
@@ -50,7 +49,7 @@ class LoggingConfigTests(unittest.TestCase):
         from app.logging_redaction import RedactingFormatter
         formatter = RedactingFormatter("%(message)s")
         record = logging.LogRecord(
-            "uvicorn.access", logging.INFO, __file__, 1,
+            "restaurant.test_logging", logging.INFO, __file__, 1,
             'GET /admin/reset-password?token=secret-token-123&x=1 HTTP/1.1',
             (), None,
         )
@@ -58,89 +57,83 @@ class LoggingConfigTests(unittest.TestCase):
         self.assertNotIn("secret-token-123", formatted)
         self.assertIn("token=[redacted]", formatted)
 
-    def test_access_log_skip_filter_suppresses_only_successes(self):
-        filt = AccessLogSkipFilter(["https://restaurant.example.com/orders/live", "/custom/poll"])
-
-        def record(path, status, name="uvicorn.access"):
-            return logging.LogRecord(
-                name, logging.INFO, __file__, 1,
-                '%s - "%s %s HTTP/%s" %d',
-                ("127.0.0.1:1", "GET", path, "1.1", status), None,
-            )
-
-        self.assertFalse(filt.filter(record("/staff-abc/orders/live", 200)))
-        self.assertFalse(filt.filter(record("/staff-abc/orders/live?x=1", 304)))
-        self.assertFalse(filt.filter(record("/custom/poll", 200)))
-        for status in (400, 403, 404, 429, 500):
-            self.assertTrue(filt.filter(record("/staff-abc/orders/live", status)))
-        self.assertTrue(filt.filter(record("/staff-abc/orders", 200)))
-        self.assertTrue(filt.filter(record("/custom/poll", 500)))
-        self.assertTrue(filt.filter(record("/staff-abc/orders/live", 200, name="restaurant.orders")))
-
-    def test_setup_logging_configures_access_log_skip_paths(self):
-        names = ("", "uvicorn", "uvicorn.access")
-        snapshots = {name: (logging.getLogger(name).handlers[:], logging.getLogger(name).level,
-                            logging.getLogger(name).propagate) for name in names}
-        formats = (
-            '["https://restaurant.example.com/orders/live", "/custom/poll"]',
-            "https://restaurant.example.com/orders/live, /custom/poll",
-        )
+    def test_password_reset_tokens_are_redacted_in_exception_text(self):
         with tempfile.TemporaryDirectory() as tmp:
+            handler = create_file_handler(tmp, level=logging.INFO, retention_days=15)
+            log = logging.getLogger("restaurant.test_logging")
+            old_handlers, old_level, old_propagate = log.handlers[:], log.level, log.propagate
+            log.handlers = []
+            log.setLevel(logging.INFO)
+            log.propagate = False
+            log.addHandler(handler)
             try:
-                for raw in formats:
-                    with mock.patch.dict(os.environ, {"ACCESS_LOG_SKIP_URLS": raw}):
-                        setup_logging(tmp, level=logging.INFO, retention_days=15)
-                    handler = next(
-                        h for h in logging.getLogger("uvicorn.access").handlers
-                        if getattr(h, "_my_restaurant_log", False)
-                    )
-                    skip_filters = [f for f in handler.filters if isinstance(f, AccessLogSkipFilter)]
-                    self.assertEqual(len(skip_filters), 1)
-                    self.assertEqual(skip_filters[0].skip_paths, ("/orders/live", "/custom/poll"))
+                try:
+                    raise RuntimeError("failed GET /reset?token=secret-token-456&x=1")
+                except RuntimeError:
+                    log.exception("send_failed")
+                handler.flush()
+                text = (Path(tmp) / f"app-{date.today().isoformat()}.log").read_text()
+                self.assertNotIn("secret-token-456", text)
+                self.assertIn("token=[redacted]", text)
             finally:
-                for name in names:
-                    log = logging.getLogger(name)
-                    for handler in list(log.handlers):
-                        if getattr(handler, "_my_restaurant_log", False):
-                            log.removeHandler(handler)
-                            handler.close()
-                    log.handlers[:] = snapshots[name][0]
-                    log.setLevel(snapshots[name][1])
-                    log.propagate = snapshots[name][2]
+                log.removeHandler(handler)
+                handler.close()
+                log.handlers = old_handlers
+                log.level = old_level
+                log.propagate = old_propagate
+
+    def test_safe_log_path_hides_admin_prefix_and_qr_token(self):
+        request = SimpleNamespace(
+            url=SimpleNamespace(path="/secret-staff/orders/1"),
+            app=SimpleNamespace(state=SimpleNamespace(admin_path="/secret-staff")),
+        )
+        self.assertEqual(safe_log_path(request), "<admin>/orders/1")
+        request.url.path = "/t/secret-qr-token"
+        self.assertEqual(safe_log_path(request), "/t/<token>")
+        request.url.path = "/orders"
+        self.assertEqual(safe_log_path(request), "/orders")
+        bare = SimpleNamespace(url=SimpleNamespace(path="/orders"))
+        self.assertEqual(safe_log_path(bare), "/orders")
 
     def test_setup_logging_is_idempotent_and_captures_uvicorn(self):
         names = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
         snapshots = {}
         for name in names:
             log = logging.getLogger(name)
-            snapshots[name] = (log.handlers[:], log.level, log.propagate)
+            snapshots[name] = (log.handlers[:], log.level, log.propagate, log.disabled)
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 console = logging.StreamHandler()
                 logging.getLogger("uvicorn").addHandler(console)
                 path = setup_logging(tmp, level=logging.INFO, retention_days=15)
                 setup_logging(tmp, level=logging.INFO, retention_days=15)
-                for name in ("", "uvicorn", "uvicorn.access"):
+                for name in ("", "uvicorn"):
                     marked = [
                         h for h in logging.getLogger(name).handlers
                         if getattr(h, "_my_restaurant_log", False)
                     ]
                     self.assertEqual(len(marked), 1, name)
+                access = logging.getLogger("uvicorn.access")
+                self.assertTrue(access.disabled)
+                self.assertFalse([
+                    h for h in access.handlers
+                    if getattr(h, "_my_restaurant_log", False)
+                ])
                 self.assertNotIn(console, logging.getLogger("uvicorn").handlers)
                 self.assertFalse(logging.getLogger("uvicorn").propagate)
-                self.assertFalse(logging.getLogger("uvicorn.access").propagate)
+                self.assertFalse(access.propagate)
                 logging.getLogger("restaurant.test_setup").info("app line")
                 logging.getLogger("uvicorn.error").info("error line")
-                logging.getLogger("uvicorn.access").info("access line")
+                access.info("access line")
                 for name in names:
                     for handler in logging.getLogger(name).handlers:
                         handler.flush()
                 text = Path(path).read_text()
                 self.assertIn("restaurant.test_setup app line", text)
                 self.assertIn("uvicorn.error error line", text)
-                self.assertIn("uvicorn.access access line", text)
+                self.assertNotIn("access line", text)
                 self.assertEqual(text.count("uvicorn.error error line"), 1)
-                self.assertTrue(re.search(r"^\d{4}-\d{2}-\d{2} ", text, re.M))
+                self.assertTrue(re.search(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} ", text, re.M))
             finally:
                 for name in names:
                     log = logging.getLogger(name)
@@ -153,3 +146,4 @@ class LoggingConfigTests(unittest.TestCase):
                     log.handlers[:] = snapshots[name][0]
                     log.setLevel(snapshots[name][1])
                     log.propagate = snapshots[name][2]
+                    log.disabled = snapshots[name][3]

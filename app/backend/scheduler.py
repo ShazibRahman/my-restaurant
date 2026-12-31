@@ -131,6 +131,7 @@ class Scheduler:
                 )
                 self._threads.append(thread)
                 thread.start()
+            logger.info("scheduler_started jobs=%s", len(self._threads))
         return self
 
     def stop(self):
@@ -144,6 +145,7 @@ class Scheduler:
             self._threads = []
         for thread in threads:
             thread.join(timeout=2)
+        logger.info("scheduler_stopped jobs=%s", len(threads))
 
     def _plan(self, spec):
         name = spec["name"]
@@ -194,8 +196,6 @@ class Scheduler:
                 spec["fn"](self.app)
             else:
                 spec["fn"]()
-        except RuntimeError as exc:
-            logger.warning("scheduled_job_failed name=%s error=%s", name, exc)
         except Exception:
             logger.exception("scheduled_job_failed name=%s", name)
         finally:

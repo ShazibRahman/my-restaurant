@@ -30,11 +30,17 @@ def _no_store(response):
     return response
 
 
-def _token_rate_limited(request: Request) -> int:
+def _token_rate_limited(request: Request, *, stage: str) -> int:
     client_ip = request.client.host if request.client else "unknown"
-    return request.app.state.password_reset_limiter.check(
+    retry_after = request.app.state.password_reset_limiter.check(
         f"token|{client_ip}", is_write=request.method not in ("GET", "HEAD")
     )
+    if retry_after:
+        logger.warning(
+            "%s - password_reset_rate_limited stage=%s retry_after=%s",
+            client_ip, stage, retry_after,
+        )
+    return retry_after
 
 
 @router.get("/forgot-password")
@@ -76,6 +82,10 @@ def forgot_password(request: Request, session: DbSession, resets: AccountTokenSv
                     user_agent=request.headers.get("user-agent"),
                 )
             except Exception:
+                logger.exception(
+                    "%s - password_reset_failed stage=create_token email=%r",
+                    client_ip, data.email,
+                )
                 cooldown.clear(cooldown_key)
                 raise
             if result is None:
@@ -114,7 +124,7 @@ def forgot_password(request: Request, session: DbSession, resets: AccountTokenSv
 @router.get("/reset-password")
 def reset_password_page(request: Request, session: DbSession, resets: AccountTokenSvc,
                         token: str = ""):
-    retry_after = _token_rate_limited(request)
+    retry_after = _token_rate_limited(request, stage="view")
     if retry_after:
         response = render(request, "reset_password.html", {
             "valid": False,
@@ -124,7 +134,10 @@ def reset_password_page(request: Request, session: DbSession, resets: AccountTok
         return _no_store(response)
     if not resets.validate_token(token):
         client_ip = request.client.host if request.client else "unknown"
-        logger.warning("%s - password_reset_token_rejected stage=view", client_ip)
+        logger.warning(
+            "%s - password_reset_token_rejected stage=view token_present=%s",
+            client_ip, bool(token),
+        )
         response = render(request, "reset_password.html", {
             "valid": False,
             "err": "This reset link is invalid or has expired.",
@@ -137,7 +150,7 @@ def reset_password_page(request: Request, session: DbSession, resets: AccountTok
 def reset_password(request: Request, session: DbSession, resets: AccountTokenSvc,
                    token: str = Form(""), new_password: str = Form(""),
                    confirm_password: str = Form("")):
-    retry_after = _token_rate_limited(request)
+    retry_after = _token_rate_limited(request, stage="submit")
     if retry_after:
         response = render(request, "reset_password.html", {
             "valid": False,
