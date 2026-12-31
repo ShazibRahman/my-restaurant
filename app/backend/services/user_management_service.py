@@ -9,7 +9,6 @@ from ..exceptions import DomainValidationError, NotFoundError
 from ..models import AdminUser
 from ..repositories import (
     AdminUserRepository,
-    RolePermissionRepository,
     RoleRepository,
 )
 from ..schemas import AdminUserOut, RoleOut, StaffUserIn, StaffUserOut
@@ -24,7 +23,6 @@ class UserManagementService:
         self.session = session
         self.users = AdminUserRepository(session)
         self.roles = RoleRepository(session)
-        self.role_permissions = RolePermissionRepository(session)
         self.token_service = token_service
         self.email_cooldown = email_cooldown
         self.authz = AuthorizationService(session)
@@ -94,17 +92,7 @@ class UserManagementService:
     def assignable_roles(self, actor: AdminUserOut) -> list[RoleOut]:
         with self.session.begin():
             self._require(actor, "users:view")
-            actor_permissions = self.authz.permissions_for(actor)
-            options = []
-            for role in self.roles.list_all():
-                permissions = self.role_permissions.list_for_role(role.id)
-                if actor.is_super_admin or frozenset(permissions) <= actor_permissions:
-                    options.append(RoleOut(
-                        id=role.id, name=role.name, description=role.description,
-                        permissions=permissions,
-                        assigned_users=self.users.count_active_role_assignments(role.id),
-                    ))
-            return options
+            return self.authz.assignable_roles(actor)
 
     def create_user(self, actor: AdminUserOut, data: StaffUserIn, *,
                     client_ip: str | None = None,

@@ -25,7 +25,6 @@ from app.backend.services import (
     OrderService,
     SettingsService,
     TableService,
-    build_admin_live,
 )
 
 
@@ -73,9 +72,7 @@ class AdminLiveTests(ServiceTestBase):
         self.notifications.ensure_initialized()
 
     def snapshot(self):
-        return build_admin_live(
-            self.order_svc.get_active_orders(), self.table_svc.list_tables(), self.notifications.get_feed()
-        )
+        return AdminBoardService(self.session).live()
 
     def test_admin_board_service_page_and_live_share_snapshot(self):
         service = AdminBoardService(self.session)
@@ -113,6 +110,15 @@ class AdminLiveTests(ServiceTestBase):
         self.assertEqual(served.unread_count, 1)
 
 
+class AdminBoardSeamTests(ServiceTestBase):
+    def test_legacy_admin_board_shadow_interface_removed(self):
+        from app.backend import schemas
+        self.assertFalse(hasattr(OrderService, "get_admin_board"))
+        self.assertFalse(hasattr(OrderService, "get_active_orders"))
+        self.assertFalse(hasattr(NotificationService, "get_feed"))
+        self.assertFalse(hasattr(schemas, "AdminBoardOut"))
+
+
 class NotificationServiceTests(ServiceTestBase):
     def setUp(self):
         super().setUp()
@@ -124,28 +130,28 @@ class NotificationServiceTests(ServiceTestBase):
     def test_existing_orders_are_marked_read_once_and_new_orders_unread(self):
         first_id = self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
         self.notifications.ensure_initialized()
-        feed = self.notifications.get_feed()
-        self.assertEqual((feed.unread, len(feed.items)), (0, 1))
-        self.assertEqual(feed.items[0].id, first_id)
+        feed = AdminBoardService(self.session).live()
+        self.assertEqual((feed.unread_count, len(feed.notifications)), (0, 1))
+        self.assertEqual(feed.notifications[0].id, first_id)
 
         second_id = self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
-        feed = self.notifications.get_feed()
-        self.assertEqual((feed.unread, len(feed.items)), (1, 2))
-        self.assertEqual(feed.items[0].id, second_id)
+        feed = AdminBoardService(self.session).live()
+        self.assertEqual((feed.unread_count, len(feed.notifications)), (1, 2))
+        self.assertEqual(feed.notifications[0].id, second_id)
 
         self.assertEqual(self.notifications.mark_all_read(), second_id)
-        self.assertEqual(self.notifications.get_feed().unread, 0)
+        self.assertEqual(AdminBoardService(self.session).live().unread_count, 0)
         self.notifications.ensure_initialized()
         self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
-        self.assertEqual(self.notifications.get_feed().unread, 1)
+        self.assertEqual(AdminBoardService(self.session).live().unread_count, 1)
 
     def test_recent_notification_history_is_capped(self):
         for _ in range(NotificationService.PAGE_SIZE + 5):
             self.order_svc.place_order(self.t_id, 1, "a" * 32, {self.coke: 1})
         self.notifications.ensure_initialized()
-        feed = self.notifications.get_feed()
-        self.assertEqual(len(feed.items), NotificationService.PAGE_SIZE)
-        self.assertEqual(feed.unread, 0)
+        feed = AdminBoardService(self.session).live()
+        self.assertEqual(len(feed.notifications), NotificationService.PAGE_SIZE)
+        self.assertEqual(feed.unread_count, 0)
 
 
 class AnalyticsServiceTests(ServiceTestBase):
@@ -1146,11 +1152,11 @@ class OrderServiceTests(ServiceTestBase):
             self.order_svc.set_status(oid, "served")
             finished_ids.append(oid)
         active_id = self._place({self.coke: 1})
-        board = self.order_svc.get_admin_board()
-        active_ids = [o.id for o in board.active]
+        board = AdminBoardService(self.session).page()
+        active_ids = [o.id for o in board.active_orders]
         self.assertEqual(active_ids, sorted(active_ids))
         self.assertIn(active_id, active_ids)
-        active_out = next(o for o in board.active if o.id == active_id)
+        active_out = next(o for o in board.active_orders if o.id == active_id)
         self.assertEqual(active_out.next_statuses, ["preparing", "served", "cancelled"])
         self.assertTrue(active_out.can_edit)
         self.assertTrue(active_out.table_name)

@@ -48,10 +48,6 @@ class NotificationService:
                 return
             self.settings.set(self.READ_THROUGH_KEY, str(self.orders.max_id()))
 
-    def get_feed(self) -> AdminNotificationsOut:
-        with self.session.begin():
-            return notification_feed(self.orders, self.settings)
-
     def mark_all_read(self) -> int:
         with immediate_begin(self.session):
             latest = max(read_through(self.settings), self.orders.max_id())
