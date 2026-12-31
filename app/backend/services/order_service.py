@@ -12,7 +12,6 @@ from ..models.order_status import CANCELLED, PLACED
 from ..repositories import MenuRepository, OrderRepository, TableRepository
 from ..schemas._validators import clean_request_id, is_valid_id, require_id
 from ..schemas import (
-    AdminBoardOut,
     CustomerOrderOut,
     CustomerOrdersPageOut,
     OrderLineOut,
@@ -375,17 +374,6 @@ class OrderService:
             order.version += 1
             order.updated_at = self._now()
             self.session.flush()
-
-    def get_admin_board(self) -> AdminBoardOut:
-        with self.session.begin():
-            return AdminBoardOut(
-                active=[admin_order_out(o) for o in self.orders.list_active()],
-                recent_finished=[admin_order_out(o) for o in self.orders.list_recent_finished(50)],
-            )
-
-    def get_active_orders(self) -> list[OrderOut]:
-        with self.session.begin():
-            return [admin_order_out(o) for o in self.orders.list_active()]
 
     def get_admin_order(self, order_id: int) -> OrderOut:
         require_id(order_id, NotFoundError)

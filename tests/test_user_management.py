@@ -208,6 +208,9 @@ class UserManagementServiceTests(unittest.TestCase):
             low_actor, StaffUserIn(name="Junior", username="junior@example.com", role_id=low_role.id),
         )
         self.assertEqual(created.status, "disabled")
+        assignable = {role.id for role in self.users.assignable_roles(low_actor)}
+        self.assertIn(low_role.id, assignable)
+        self.assertNotIn(high_role.id, assignable)
 
     def test_reset_is_super_only_not_self_and_checks_email_before_mutation(self):
         role = self._role("Floor", ["orders:view"])

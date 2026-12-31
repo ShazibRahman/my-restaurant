@@ -5,7 +5,7 @@ import tests.helpers as helpers
 from app.backend.database import immediate_begin
 from app.backend.exceptions import ForbiddenError
 from app.backend.models import AdminUser
-from app.backend.repositories import AdminUserRepository, RolePermissionRepository
+from app.backend.repositories import AdminUserRepository, RolePermissionRepository, RoleRepository
 from app.backend.schemas import AdminUserOut
 from app.backend.services import AdminAuthService
 from app.backend.services.authorization_service import AuthorizationService
@@ -100,6 +100,28 @@ class AuthorizationServiceTests(unittest.TestCase):
                 with self.assertRaises(ForbiddenError):
                     authz.ensure_can_assign_role(peer_u, high["role_id"])
                 authz.ensure_can_assign_role(self.super, high["role_id"])
+
+    def test_assignable_roles_matches_enforced_role_scope(self):
+        low = helpers.seed_staff(self.app, "low@example.com", ["orders:view", "users:view"])
+        high = helpers.seed_staff(self.app, "high@example.com", ["orders:view", "settings:edit"])
+        with self.app.state.database.new_session() as session:
+            with session.begin():
+                repo = AdminUserRepository(session)
+                low_u = _out(repo.get_by_id(low["user_id"]))
+                authz = AuthorizationService(session)
+                options = {role.id for role in authz.assignable_roles(low_u)}
+                all_ids = {role.id for role in RoleRepository(session).list_all()}
+                enforced = set()
+                for role_id in all_ids:
+                    try:
+                        authz.ensure_can_assign_role(low_u, role_id)
+                    except ForbiddenError:
+                        continue
+                    enforced.add(role_id)
+                self.assertIn(low["role_id"], options)
+                self.assertNotIn(high["role_id"], options)
+                self.assertEqual(options, enforced)
+                self.assertEqual({role.id for role in authz.assignable_roles(self.super)}, all_ids)
 
     def test_login_rejects_disabled_uninitialized_and_deleted_and_password_change_super_only(self):
         low = helpers.seed_staff(self.app, "low@example.com", ["orders:view"], password="oldpass123")

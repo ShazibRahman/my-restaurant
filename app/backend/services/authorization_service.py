@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from ..exceptions import ForbiddenError, NotFoundError
 from ..repositories import AdminUserRepository, RolePermissionRepository, RoleRepository
-from ..schemas import AdminUserOut
+from ..schemas import AdminUserOut, RoleOut
 from ..security.permissions import ALL_PERMISSIONS
 
 _LANDING_PERMISSIONS = (
@@ -52,15 +52,38 @@ class AuthorizationService:
         if not self.permissions_for(target) <= self.permissions_for(actor):
             raise ForbiddenError("You cannot manage a user with permissions you do not have.")
 
+    def _can_assign_permissions(self, actor: AdminUserOut, permissions,
+                                actor_permissions: frozenset[str] | None = None) -> bool:
+        if actor.is_super_admin:
+            return True
+        if actor_permissions is None:
+            actor_permissions = self.permissions_for(actor)
+        return frozenset(permissions) <= actor_permissions
+
     def ensure_can_assign_role(self, actor: AdminUserOut, role_id: int) -> None:
         role = self.roles.get_by_id(role_id)
         if role is None:
             raise NotFoundError("Role not found.")
         if actor.is_super_admin:
             return
-        role_permissions = frozenset(self.role_permissions.list_for_role(role_id))
-        if not role_permissions <= self.permissions_for(actor):
+        role_permissions = self.role_permissions.list_for_role(role_id)
+        if not self._can_assign_permissions(actor, role_permissions):
             raise ForbiddenError("You cannot assign a role with permissions you do not have.")
+
+    def assignable_roles(self, actor: AdminUserOut) -> list[RoleOut]:
+        actor_permissions = self.permissions_for(actor)
+        options = []
+        for role in self.roles.list_all():
+            permissions = self.role_permissions.list_for_role(role.id)
+            if actor.is_super_admin or self._can_assign_permissions(
+                actor, permissions, actor_permissions
+            ):
+                options.append(RoleOut(
+                    id=role.id, name=role.name, description=role.description,
+                    permissions=permissions,
+                    assigned_users=self.users.count_active_role_assignments(role.id),
+                ))
+        return options
 
     def landing_path(self, user: AdminUserOut,
                      permissions: frozenset[str] | None = None) -> str | None:

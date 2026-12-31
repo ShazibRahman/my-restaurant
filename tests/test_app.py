@@ -211,8 +211,8 @@ class CustomerAppTests(HttpBase):
         self.assertEqual(r2.status_code, 303)
         self.assertEqual(r2.headers["location"], "/orders?placed=1")
         with self.app.state.database.new_session() as s:
-            from app.backend.services import OrderService
-            active = OrderService(s).get_admin_board().active
+            from app.backend.services import AdminBoardService
+            active = AdminBoardService(s).page().active_orders
             self.assertEqual(len(active), 1)
             self.assertEqual(active[0].total_cents, 4000)
 
@@ -222,8 +222,8 @@ class CustomerAppTests(HttpBase):
         self.assertTrue(r.headers["location"].startswith("/menu?"))
         self.assertIn("already+submitted", r.headers["location"])
         with self.app.state.database.new_session() as s:
-            from app.backend.services import OrderService
-            self.assertEqual(len(OrderService(s).get_admin_board().active), 1)
+            from app.backend.services import AdminBoardService
+            self.assertEqual(len(AdminBoardService(s).page().active_orders), 1)
 
         bob = self.scan()
         r = bob.post("/orders", data={"cart": cart, "request_id": rid}, follow_redirects=False)
@@ -231,8 +231,8 @@ class CustomerAppTests(HttpBase):
         self.assertTrue(r.headers["location"].startswith("/menu?"))
         self.assertIn("already+submitted", r.headers["location"])
         with self.app.state.database.new_session() as s:
-            from app.backend.services import OrderService
-            active = OrderService(s).get_admin_board().active
+            from app.backend.services import AdminBoardService
+            active = AdminBoardService(s).page().active_orders
             self.assertEqual(len(active), 1)
             self.assertEqual(active[0].total_cents, 4000)
 
