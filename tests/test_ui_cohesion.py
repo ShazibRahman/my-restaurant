@@ -41,6 +41,24 @@ class UiCohesionTests(unittest.TestCase):
         self.assertIn("The menu isn't available right now", menu)
         self.assertIn('title="{{ item.description }}"', menu)
 
+    def test_tables_rows_keep_status_column_aligned(self):
+        css = (STATIC / "style.css").read_text()
+        template = (TEMPLATES / "admin_tables.html").read_text()
+        self.assertIn(
+            "grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(220px, 1fr);",
+            css,
+        )
+        self.assertIn(".table-status { text-align: center; }", css)
+        self.assertIn(".table-status { text-align: left; }", css)
+        self.assertIn('class="table-status"', template)
+
+    def test_disabled_admin_controls_stay_styled(self):
+        css = (STATIC / "style.css").read_text()
+        self.assertIn('.icon-btn:disabled, .icon-btn[aria-disabled="true"]', css)
+        self.assertIn(".icon-btn:disabled:hover {", css)
+        self.assertIn(".icon-btn-danger:disabled:hover {", css)
+        self.assertIn(".status-switch.is-disabled:hover {", css)
+
     def test_mobile_drawer_close_and_veg_nav_sync(self):
         base = (TEMPLATES / "admin_base.html").read_text()
         self.assertIn('id="sidebar-close"', base)
@@ -48,6 +66,30 @@ class UiCohesionTests(unittest.TestCase):
         self.assertIn('getElementById("sidebar-close")', admin_js)
         menu_js = (STATIC / "menu.js").read_text()
         self.assertIn("link.hidden = block.hidden", menu_js)
+
+    def test_menu_management_uses_dialogs_without_inline_forms(self):
+        template = (TEMPLATES / "admin_menu.html").read_text()
+        css = (STATIC / "style.css").read_text()
+        js = (STATIC / "admin_menu.js").read_text()
+        self.assertIn('id="add-category-dialog"', template)
+        self.assertIn('id="add-item-dialog"', template)
+        self.assertIn("edit-category-{{ category.id }}", template)
+        self.assertIn("edit-item-{{ item.id }}", template)
+        self.assertNotIn("edit-drawer", template)
+        self.assertNotIn("cat-edit", template)
+        self.assertNotIn("admin-create-grid", template)
+        self.assertIn('src="/static/admin_menu.js"', template)
+        self.assertIn("data-photo-clear", template)
+        self.assertIn("menu-option-box", template)
+        self.assertIn(".menu-option input:checked + .menu-option-box", css)
+        self.assertIn(".menu-dialog:not([open])", css)
+        self.assertIn(".menu-dialog", css)
+        self.assertIn("showModal", js)
+        self.assertIn("FileReader", js)
+        self.assertIn("confirmAction", js)
+        self.assertIn("#admin-main", js)
+        self.assertIn("#admin-main > .flash.err", js)
+        self.assertIn("novalidate", template)
 
 
 if __name__ == "__main__":

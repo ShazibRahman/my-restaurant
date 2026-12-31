@@ -752,6 +752,32 @@ class AdminAppTests(HttpBase):
         self.assertFalse((self.app.state.upload_dir / temp_img).exists())
         self.assertFalse((self.app.state.upload_dir / (temp_img[:-4] + "-thumb.jpg")).exists())
 
+    def test_menu_form_errors_still_redirect_for_non_js_forms(self):
+        admin = self.admin()
+        r = admin.post("/admin/items", data={
+            "category_id": str(self.ids["main_id"]), "name": "Bad price", "price": "abc",
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertIn("err=", r.headers["location"])
+
+    def test_admin_menu_renders_item_and_category_dialogs(self):
+        admin = self.admin()
+        html = admin.get("/admin/menu").text
+        for marker in (
+            'id="add-category-dialog"', 'id="add-item-dialog"',
+            f'id="edit-item-{self.ids["biryani"]}"',
+            f'id="edit-category-{self.ids["main_id"]}"',
+            f'action="/admin/items/{self.ids["biryani"]}/update"',
+            f'action="/admin/categories/{self.ids["main_id"]}/update"',
+            'class="menu-dialog"',
+        ):
+            self.assertIn(marker, html)
+        self.assertNotIn("edit-drawer", html)
+        self.assertNotIn("admin-create-grid", html)
+        self.assertIn('value="Biryani"', html)
+        self.assertIn('value="250.00"', html)
+        self.assertIn("Slow-cooked dum biryani with saffron rice", html)
+
     def test_menu_forms_keep_error_messages_and_log_events(self):
         admin = self.admin()
         with self.assertLogs("restaurant.menu", level="INFO") as logs:
@@ -824,6 +850,47 @@ class AdminAppTests(HttpBase):
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
             self.assertEqual(OrderService(s).get_admin_order(1).status, "preparing")
+
+    def test_table_actions_stay_visible_and_disable_when_unavailable(self):
+        admin = self.admin()
+        table_id = self.ids["table_id"]
+        reset_url = f"/admin/tables/{table_id}/reset-orderer"
+        receipt_url = f"/admin/tables/{table_id}/receipt"
+
+        orders_page = admin.get("/admin/orders").text
+        tables_page = admin.get("/admin/tables").text
+        for path, page in (("/admin/orders", orders_page), ("/admin/tables", tables_page)):
+            self.assertIn(f'action="{reset_url}"', page, path)
+            self.assertIn('disabled title="No active orderer to reset">Reset orderer</button>', page, path)
+            self.assertIn(f"/admin/tables/{table_id}/close", page, path)
+        self.assertIn('disabled title="No billable orders to print">Print table receipt</button>', tables_page)
+        self.assertNotIn(receipt_url, tables_page)
+        self.assertIn(f"/admin/tables/{table_id}/rotate-qr", tables_page)
+
+        alice = self.scan()
+        alice.post("/orders", data={"cart": json.dumps({str(self.ids["coke"]): 1})}, follow_redirects=False)
+        orders_page = admin.get("/admin/orders").text
+        tables_page = admin.get("/admin/tables").text
+        for path, page in (("/admin/orders", orders_page), ("/admin/tables", tables_page)):
+            self.assertIn(f'action="{reset_url}"', page, path)
+            self.assertNotIn("No active orderer to reset", page, path)
+            self.assertIn("Orderer locked", page, path)
+        self.assertIn(f'href="{receipt_url}"', tables_page)
+        self.assertNotIn("No billable orders to print", tables_page)
+
+        r = admin.post(reset_url, data={"return_to": "/admin/orders"}, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        orders_page = admin.get("/admin/orders").text
+        tables_page = admin.get("/admin/tables").text
+        for path, page in (("/admin/orders", orders_page), ("/admin/tables", tables_page)):
+            self.assertIn(f'action="{reset_url}"', page, path)
+            self.assertIn('disabled title="No active orderer to reset">Reset orderer</button>', page, path)
+            self.assertIn(f"/admin/tables/{table_id}/close", page, path)
+        self.assertIn("Order #1", orders_page)
+        self.assertIn('<span class="pill stone">Open</span>', orders_page)
+        self.assertIn("No orderer yet", tables_page)
+        self.assertIn(f"/admin/tables/{table_id}/rotate-qr", tables_page)
+        self.assertIn(f'href="{receipt_url}"', tables_page)
 
     def test_return_to_open_redirect_blocked(self):
         admin = self.admin()

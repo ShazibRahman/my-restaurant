@@ -74,15 +74,22 @@
             <span class="status-switch-label">Enabled</span>
           </button>
         </form>
-        {% elif not user.is_active and user.role_id and can('users:enable') and (password_reset_enabled or user.password_initialized_at) %}
-        <form method="post" action="{{ admin_base }}/users/{{ user.id }}/enable" class="inline-form">
-          <button class="status-switch" type="submit" role="switch" aria-checked="false" title="Enable {{ user.username }}" aria-label="Enable {{ user.name or user.username }}">
+        {% elif not user.is_active and user.role_id and can('users:enable') %}
+          {% if password_reset_enabled or user.password_initialized_at %}
+          <form method="post" action="{{ admin_base }}/users/{{ user.id }}/enable" class="inline-form">
+            <button class="status-switch" type="submit" role="switch" aria-checked="false" title="Enable {{ user.username }}" aria-label="Enable {{ user.name or user.username }}">
+              <span class="status-switch-track"><span class="status-switch-thumb"></span></span>
+              <span class="status-switch-label">Disabled</span>
+            </button>
+          </form>
+          {% else %}
+          <span class="status-switch is-disabled" role="switch" aria-checked="false" aria-disabled="true" title="Configure email to enable this user" aria-label="Cannot enable {{ user.username }}: configure email first">
             <span class="status-switch-track"><span class="status-switch-thumb"></span></span>
             <span class="status-switch-label">Disabled</span>
-          </button>
-        </form>
+          </span>
+          {% endif %}
         {% elif not user.is_active and not user.role_id and can('users:enable') %}
-        <span class="status-switch is-disabled" role="switch" aria-checked="false" aria-disabled="true" title="Assign a role before enabling this user">
+        <span class="status-switch is-disabled" role="switch" aria-checked="false" aria-disabled="true" title="Assign a role before enabling this user" aria-label="Cannot enable {{ user.username }}: assign a role first">
           <span class="status-switch-track"><span class="status-switch-thumb"></span></span>
           <span class="status-switch-label">Disabled</span>
         </span>
@@ -137,11 +144,15 @@
           <button class="btn" type="submit">Save changes</button>
         </div>
       </form>
-      {% if is_super_admin and user.is_active and user.role_id and password_reset_enabled %}
+      {% if is_super_admin %}
       <div class="user-edit-reset">
+        {% if user.is_active and user.role_id and password_reset_enabled %}
         <form method="post" action="{{ admin_base }}/users/{{ user.id }}/reset-password">
           <button class="btn btn-outline btn-sm" type="submit">Send password reset</button>
         </form>
+        {% else %}
+        <button class="btn btn-outline btn-sm" type="button" disabled title="{% if not password_reset_enabled %}Password reset email is unavailable — configure SMTP and PUBLIC_BASE_URL{% elif not user.is_active %}Enable the user before sending a password reset{% else %}Assign a role before sending a password reset{% endif %}">Send password reset</button>
+        {% endif %}
       </div>
       {% endif %}
     </div>

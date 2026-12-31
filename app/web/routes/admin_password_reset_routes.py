@@ -79,8 +79,10 @@ def forgot_password(request: Request, session: DbSession, resets: AccountTokenSv
                 cooldown.clear(cooldown_key)
                 raise
             if result is None:
-                logger.info("%s - password_reset_skipped reason=no_matching_admin email=%r",
-                            client_ip, data.email)
+                logger.info(
+                    "%s - password_reset_skipped reason=no_active_super_admin email=%r scope=super_admin",
+                    client_ip, data.email,
+                )
                 remaining = cooldown.remaining(cooldown_key)
             else:
                 user, raw_token = result
