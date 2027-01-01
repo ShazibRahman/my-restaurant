@@ -214,7 +214,7 @@ start() {
   pid=$!
   echo "$pid" > "$PID_FILE"
   sleep 0.5
-  if ! is_our_process "$pid"; then
+  if ! is_watchdog_process "$pid"; then
     rm -f "$PID_FILE"
     echo "my-restaurant failed to start (see $STARTUP_LOG)" >&2
     return 1
