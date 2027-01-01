@@ -42,14 +42,19 @@ class AuthorizationService:
         if not user.is_super_admin:
             raise ForbiddenError("Super Admin access is required.")
 
+    def can_manage_user(self, actor: AdminUserOut, target: AdminUserOut) -> bool:
+        if target.is_super_admin or actor.id == target.id:
+            return False
+        if actor.is_super_admin:
+            return True
+        return self.permissions_for(target) <= self.permissions_for(actor)
+
     def ensure_can_manage_user(self, actor: AdminUserOut, target: AdminUserOut) -> None:
         if target.is_super_admin:
             raise ForbiddenError("Super Admin accounts cannot be managed here.")
         if actor.id == target.id:
             raise ForbiddenError("You cannot manage your own account here.")
-        if actor.is_super_admin:
-            return
-        if not self.permissions_for(target) <= self.permissions_for(actor):
+        if not self.can_manage_user(actor, target):
             raise ForbiddenError("You cannot manage a user with permissions you do not have.")
 
     def _can_assign_permissions(self, actor: AdminUserOut, permissions,

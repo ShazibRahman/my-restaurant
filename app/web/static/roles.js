@@ -9,6 +9,8 @@
   const nameInput = document.getElementById("role-dialog-name");
   const descriptionInput = document.getElementById("role-dialog-description");
   const summary = form.querySelector("[data-permission-summary]");
+  const roleError = document.getElementById("role-dialog-error");
+  let activeTrigger = null;
   if (!builder || !title || !subtitle || !saveButton || !nameInput || !descriptionInput || !summary) return;
 
   const ICONS = {
@@ -23,6 +25,13 @@
   const CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
   let catalogPromise = null;
   let openSequence = 0;
+
+  function clearRoleError() {
+    builder.removeAttribute("aria-invalid");
+    if (!roleError) return;
+    roleError.hidden = true;
+    roleError.textContent = "";
+  }
 
   function updateBuilderSummary() {
     const inputs = Array.from(builder.querySelectorAll('input[name="permissions"]'));
@@ -138,6 +147,7 @@
 
     inputs.forEach(function (input) {
       input.addEventListener("change", function () {
+        clearRoleError();
         if (input.checked && input !== viewInput && viewInput) {
           viewInput.checked = true;
         }
@@ -149,6 +159,7 @@
         updateState();
       });
     });
+    selectAll.addEventListener("change", clearRoleError);
 
     updateState();
     // Keep the modal minimal: selected modules start collapsed; expand only what you edit.
@@ -172,12 +183,21 @@
   }
 
   function closeDialog() {
+    const trigger = activeTrigger;
+    activeTrigger = null;
     if (typeof dialog.close === "function") dialog.close();
-    else dialog.removeAttribute("open");
+    else {
+      dialog.removeAttribute("open");
+      dialog.dispatchEvent(new Event("close"));
+    }
+    if (trigger && trigger.isConnected) {
+      try { trigger.focus({preventScroll: true}); } catch (e) { trigger.focus(); }
+    }
   }
 
   function openRoleDialog(creating, button) {
     const sequence = ++openSequence;
+    activeTrigger = button || document.activeElement;
     form.action = creating ? form.dataset.createAction : button.dataset.roleAction;
     title.textContent = creating ? "Create role" : "Edit role";
     subtitle.textContent = creating
@@ -189,10 +209,13 @@
     const selected = new Set(
       (creating ? "" : (button.dataset.rolePermissions || "")).split(/\s+/).filter(Boolean)
     );
+    clearRoleError();
     builder.classList.remove("permission-builder-error");
+    builder.removeAttribute("role");
     builder.textContent = "";
     const loading = document.createElement("div");
     loading.className = "permission-builder-loading";
+    loading.setAttribute("role", "status");
     loading.textContent = "Loading permissions…";
     builder.appendChild(loading);
     summary.textContent = "";
@@ -200,6 +223,7 @@
     loadCatalog(form.dataset.permissionsUrl).then(function (modules) {
       if (sequence !== openSequence) return;
       builder.textContent = "";
+      builder.removeAttribute("role");
       const list = document.createElement("div");
       list.className = "permission-accordion";
       modules.forEach(function (module) {
@@ -213,11 +237,33 @@
       if (sequence !== openSequence) return;
       builder.textContent = "Could not load permissions. Close and reopen to try again.";
       builder.classList.add("permission-builder-error");
+      builder.setAttribute("role", "alert");
     });
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
     nameInput.focus();
   }
+
+  form.addEventListener("submit", function (event) {
+    if (saveButton.disabled) {
+      event.preventDefault();
+      return;
+    }
+    const checked = builder.querySelectorAll('input[name="permissions"]:checked');
+    if (!checked.length) {
+      event.preventDefault();
+      if (roleError) {
+        roleError.textContent = "Select at least one permission for this role.";
+        roleError.hidden = false;
+        try { roleError.focus({preventScroll: true}); } catch (e) { roleError.focus(); }
+        roleError.scrollIntoView({block: "nearest"});
+      }
+      builder.setAttribute("aria-invalid", "true");
+      return;
+    }
+    builder.removeAttribute("aria-invalid");
+    clearRoleError();
+  });
 
   document.querySelectorAll("[data-role-create]").forEach(function (button) {
     button.addEventListener("click", function () { openRoleDialog(true, button); });
@@ -230,5 +276,12 @@
   });
   dialog.addEventListener("click", function (event) {
     if (event.target === dialog) closeDialog();
+  });
+  dialog.addEventListener("cancel", function (event) {
+    event.preventDefault();
+    closeDialog();
+  });
+  dialog.addEventListener("close", function () {
+    activeTrigger = null;
   });
 })();

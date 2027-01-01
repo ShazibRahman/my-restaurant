@@ -23,7 +23,11 @@ class DailyFileHandler(logging.Handler):
     def __init__(self, log_dir: Path, *, retention_days: int = 15):
         super().__init__()
         self.log_dir = Path(log_dir)
-        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(self.log_dir, 0o700)
+        except OSError:
+            pass
         self.retention_days = max(1, int(retention_days))
         self._day: date | None = None
         self._stream = None
@@ -57,7 +61,9 @@ class DailyFileHandler(logging.Handler):
         self._cleanup(today)
         self._day = today
         self.baseFilename = str(self._path_for(today))
-        self._stream = open(self.baseFilename, "a", encoding="utf-8")
+        fd = os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.fchmod(fd, 0o600)
+        self._stream = os.fdopen(fd, "a", encoding="utf-8")
 
     def emit(self, record: logging.LogRecord) -> None:
         try:

@@ -3,12 +3,12 @@
 {% block body %}
 <div class="guest-wrap">
   <div class="card guest-card">
-    <div class="brand-mark" style="margin-bottom: 18px;">M</div>
+    <div class="brand-mark" aria-hidden="true" style="margin-bottom: 18px;">M</div>
     <h1>Staff sign in</h1>
     <p class="muted small" style="margin-bottom: 18px;">Manage orders, the menu and table QR codes.</p>
 
     {% include "_flash.html" %}
-    {% if login_error %}<div class="flash err" role="alert">{{ login_error }}</div>{% endif %}
+    {% if login_error %}<div class="flash err" role="alert" id="login-error" tabindex="-1">{{ login_error }}</div>{% endif %}
     {% if signed_in_as %}
     <form method="post" action="{{ admin_base }}/logout" style="margin-bottom: 14px;">
       <button class="btn btn-outline btn-block" type="submit">Sign out of {{ signed_in_as }}</button>
@@ -19,11 +19,11 @@
     <form method="post" action="{{ admin_base }}/login" style="display: grid; gap: 12px;">
       <div class="field">
         <label for="username">Email</label>
-        <input class="input" type="text" inputmode="email" id="username" name="username" value="{{ username or '' }}" autocomplete="username" required autofocus{% if login_error %} aria-invalid="true"{% endif %}>
+        <input class="input" type="text" inputmode="email" id="username" name="username" value="{{ username or '' }}" autocomplete="username" required autofocus{% if login_error %} aria-invalid="true" aria-describedby="login-error"{% endif %}>
       </div>
       <div class="field">
         <label for="password">Password</label>
-        <input class="input" type="password" id="password" name="password" autocomplete="current-password" required>
+        <input class="input" type="password" id="password" name="password" autocomplete="current-password" required{% if login_error %} aria-invalid="true" aria-describedby="login-error"{% endif %}>
       </div>
       <button class="btn btn-block" type="submit">Sign in</button>
     </form>

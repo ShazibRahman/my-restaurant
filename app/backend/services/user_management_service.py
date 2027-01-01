@@ -66,7 +66,8 @@ class UserManagementService:
             session_version=user.session_version, last_login_at=user.last_login_at,
         )
 
-    def _out(self, user: AdminUser) -> StaffUserOut:
+    def _out(self, user: AdminUser, *, is_self: bool = False,
+             can_manage: bool = False) -> StaffUserOut:
         role = self.roles.get_by_id(user.role_id) if user.role_id is not None else None
         if user.deleted_at is not None:
             status = "deleted"
@@ -85,7 +86,7 @@ class UserManagementService:
             deleted_at=user.deleted_at,
             password_initialized_at=user.password_initialized_at,
             last_login_at=user.last_login_at, created_at=user.created_at,
-            status=status,
+            status=status, is_self=is_self, can_manage=can_manage,
         )
 
     def _require(self, actor: AdminUserOut, permission: str) -> None:
@@ -100,7 +101,14 @@ class UserManagementService:
     def list_users(self, actor: AdminUserOut) -> list[StaffUserOut]:
         with self.session.begin():
             self._require(actor, "users:view")
-            return [self._out(user) for user in self.users.list_staff()]
+            return [
+                self._out(
+                    user,
+                    is_self=user.id == actor.id,
+                    can_manage=self.authz.can_manage_user(actor, self._auth_dto(user)),
+                )
+                for user in self.users.list_staff()
+            ]
 
     def assignable_roles(self, actor: AdminUserOut) -> list[RoleOut]:
         with self.session.begin():

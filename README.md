@@ -35,7 +35,7 @@ Optional settings include `FORWARDED_ALLOW_IPS`, `ADMIN_PATH`, `ADMIN_RESET_PASS
 
 ## Production service
 
-The service wrapper runs detached Uvicorn workers with `.env` loaded and runs `uv sync --frozen` before starting; `uv` must be on `PATH`. `UVICORN_WORKERS` defaults to `1`; values above `1` are refused unless `RATE_LIMIT_BACKEND=redis`. Restart after changing code or `.env`.
+The service wrapper runs detached Uvicorn workers with `.env` loaded, runs `uv sync --frozen` before starting, and disables the Uvicorn `Server` response header; `uv` must be on `PATH`. `UVICORN_WORKERS` defaults to `1`; values above `1` are refused unless `RATE_LIMIT_BACKEND=redis`. Restart after changing code or `.env`.
 
 ```bash
 ./scripts/service.sh restart   # or start | status | stop
@@ -81,6 +81,7 @@ Logs rotate daily in `data/logs/` (`LOG_RETENTION_DAYS`, default 15). Uvicorn ac
 - Anyone holding a printed table QR can view that table's current sitting until **Close table** or **Rotate QR**; reset orderer only frees the ordering slot.
 - Notification read state is per staff account: each staff keeps their own unread badge/read marker; opening the bell marks read only for that staff. One admin account per browser session; signing in as another account is rejected until sign-out.
 - Customer order caps: 50 lines × qty 20, item price cap ₹100,000, plus write/placement rate limits. Keep `ADMIN_PASSWORD` strong and unset `ADMIN_RESET_PASSWORD` after use.
+- Bot-block ops (Redis rate backend): `.venv/bin/python scripts/unblock_bot.py <ip>` unblocks one IP; `--all` deletes only the `v1:bot:*` namespace. It never clears login/rate/cooldown keys. With `RATE_LIMIT_BACKEND=memory`, restart the service to clear in-memory bans.
 
 ## Tests
 

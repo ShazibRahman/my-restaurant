@@ -1,8 +1,9 @@
 {% extends "admin_base.html" %}
 {% block title %}Reports · Admin{% endblock %}
 {% block content %}
-{% macro bar_chart(bars, max_label, a) %}
-<svg class="chart-svg" viewBox="0 0 {{ a.chart_width }} {{ a.chart_height }}" role="img" aria-label="Sales bar chart">
+{% macro bar_chart(bars, max_label, a, chart_label, x_label, value_label) %}
+<div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable chart: {{ chart_label }}">
+<svg class="chart-svg" viewBox="0 0 {{ a.chart_width }} {{ a.chart_height }}" role="img" aria-label="{{ chart_label }}">
   <line x1="{{ a.plot_left }}" y1="{{ a.axis_y }}" x2="{{ a.right_x }}" y2="{{ a.axis_y }}" class="chart-axis"/>
   {% for grid_y in a.grid_ys %}
   <line x1="{{ a.plot_left }}" y1="{{ grid_y }}" x2="{{ a.right_x }}" y2="{{ grid_y }}" class="chart-grid"/>
@@ -21,6 +22,21 @@
   </g>
   {% endfor %}
 </svg>
+</div>
+<details class="chart-data">
+  <summary>View chart data</summary>
+  <div class="chart-table-wrap" tabindex="0" role="region" aria-label="{{ chart_label }} data table">
+    <table class="chart-table">
+      <caption class="sr-only">{{ chart_label }} data</caption>
+      <thead><tr><th scope="col">{{ x_label }}</th><th scope="col">{{ value_label }}</th></tr></thead>
+      <tbody>
+        {% for bar in bars %}
+        <tr><td>{{ bar.label }}</td><td>{{ bar.value_label }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
 {% endmacro %}
 
 <div class="page-head">
@@ -78,7 +94,7 @@
       <span class="pill stone">Max {{ a.daily_max_label }}</span>
     </div>
     {% if (a.daily_bars | map(attribute='height') | max) > 0 %}
-    {{ bar_chart(a.daily_bars, a.daily_max_label, a) }}
+    {{ bar_chart(a.daily_bars, a.daily_max_label, a, "Daily earnings for the 14 days ending " ~ a.selected_date, "Day", "Earnings and orders") }}
     {% else %}
     <p class="muted">No sales in this period yet.</p>
     {% endif %}
@@ -92,7 +108,7 @@
       <span class="pill stone">Max {{ a.hourly_max_label }}</span>
     </div>
     {% if (a.hourly_bars | map(attribute='height') | max) > 0 %}
-    {{ bar_chart(a.hourly_bars, a.hourly_max_label, a) }}
+    {{ bar_chart(a.hourly_bars, a.hourly_max_label, a, "Sales by hour for " ~ a.selected_date_label, "Hour", "Earnings and orders") }}
     {% else %}
     <p class="muted">No sales on this day yet.</p>
     {% endif %}
@@ -106,7 +122,8 @@
       <h2>{{ a.month_label }}</h2>
       <a class="btn btn-outline btn-sm" href="{{ admin_base }}/analytics?month={{ a.next_month }}" aria-label="Next month">→</a>
     </div>
-    <div class="cal-scroll">
+    <p class="hint cal-scroll-hint">Scroll sideways to see every day of {{ a.month_label }}.</p>
+    <div class="cal-scroll" tabindex="0" role="region" aria-label="Calendar for {{ a.month_label }}. Scroll horizontally to see every day.">
       <div class="cal-grid cal-weekdays">
         <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
       </div>
@@ -118,7 +135,9 @@
             {% else %}
             <a class="cal-cell {{ 'selected' if cell.is_selected else '' }} {{ 'today' if cell.is_today else '' }} {{ 'has-sales' if cell.earnings_cents > 0 else '' }}"
                href="{{ admin_base }}/analytics?date={{ cell.date_iso }}&month={{ a.month }}"
-               title="{{ cell.date_iso }} · {{ cell.orders_count }} served order{{ '' if cell.orders_count == 1 else 's' }}">
+               aria-label="{{ cell.date_label }}: {{ cell.orders_count }} served order{{ '' if cell.orders_count == 1 else 's' }}, {{ currency_symbol }}{{ cell.earnings_cents | money }}{% if cell.is_today %}, today{% endif %}"
+               {% if cell.is_today %}aria-current="date"{% endif %}
+               title="{{ cell.date_label }} · {{ cell.orders_count }} served order{{ '' if cell.orders_count == 1 else 's' }}">
               <span class="cal-day">{{ cell.day }}{% if cell.is_today %}<span class="cal-today-tag">Today</span>{% endif %}</span>
               {% if cell.orders_count > 0 %}
               <span class="cal-earn">{{ currency_symbol }}{{ cell.earnings_cents | money }}</span>

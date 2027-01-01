@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 import tempfile
 import unittest
@@ -38,6 +39,8 @@ class LoggingConfigTests(unittest.TestCase):
                 self.assertFalse(old.exists())
                 self.assertTrue(recent.exists())
                 self.assertEqual(Path(handler.baseFilename), today_file)
+                self.assertEqual(os.stat(log_dir).st_mode & 0o777, 0o700)
+                self.assertEqual(os.stat(today_file).st_mode & 0o777, 0o600)
             finally:
                 log.removeHandler(handler)
                 handler.close()

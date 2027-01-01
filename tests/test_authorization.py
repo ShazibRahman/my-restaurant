@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest import mock
 
 import tests.helpers as helpers
 from app.backend.database import immediate_begin
@@ -84,15 +85,22 @@ class AuthorizationServiceTests(unittest.TestCase):
                 authz = AuthorizationService(session)
                 # Super admin manages staff, never self/super targets.
                 authz.ensure_can_manage_user(self.super, low_u)
+                self.assertTrue(authz.can_manage_user(self.super, low_u))
+                self.assertFalse(authz.can_manage_user(self.super, self.super))
                 with self.assertRaises(ForbiddenError):
                     authz.ensure_can_manage_user(self.super, self.super)
                 # Sub-admin can manage a lower/equal target, not self or higher.
                 authz.ensure_can_manage_user(peer_u, low_u)
+                self.assertTrue(authz.can_manage_user(peer_u, low_u))
                 authz.ensure_can_manage_user(peer_u, third_u)
+                self.assertTrue(authz.can_manage_user(peer_u, third_u))
+                self.assertFalse(authz.can_manage_user(peer_u, peer_u))
                 with self.assertRaises(ForbiddenError):
                     authz.ensure_can_manage_user(peer_u, peer_u)
+                self.assertFalse(authz.can_manage_user(peer_u, high_u))
                 with self.assertRaises(ForbiddenError):
                     authz.ensure_can_manage_user(peer_u, high_u)
+                self.assertFalse(authz.can_manage_user(peer_u, self.super))
                 with self.assertRaises(ForbiddenError):
                     authz.ensure_can_manage_user(peer_u, self.super)
                 # Assign only roles within the actor's permissions.
@@ -100,6 +108,11 @@ class AuthorizationServiceTests(unittest.TestCase):
                 with self.assertRaises(ForbiddenError):
                     authz.ensure_can_assign_role(peer_u, high["role_id"])
                 authz.ensure_can_assign_role(self.super, high["role_id"])
+                # Raise helper delegates the boolean scope check to can_manage_user.
+                with mock.patch.object(authz, "can_manage_user", return_value=False) as can_manage:
+                    with self.assertRaises(ForbiddenError):
+                        authz.ensure_can_manage_user(self.super, low_u)
+                    can_manage.assert_called_once_with(self.super, low_u)
 
     def test_assignable_roles_matches_enforced_role_scope(self):
         low = helpers.seed_staff(self.app, "low@example.com", ["orders:view", "users:view"])

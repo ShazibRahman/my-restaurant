@@ -28,7 +28,7 @@ class RedisJobLock(JobLock):
         self.client = client
         self.prefix = prefix
         self.ttl_seconds = ttl
-        self._tokens: dict[str, str] = {}
+        self._tokens: dict[str, list[str]] = {}
         self._mutex = threading.Lock()
 
     def acquire(self, name: str) -> bool:
@@ -42,7 +42,7 @@ class RedisJobLock(JobLock):
             return False
         if acquired:
             with self._mutex:
-                self._tokens[name] = token
+                self._tokens.setdefault(name, []).append(token)
             logger.info("job_lock_acquired backend=redis name=%s", name)
             return True
         logger.info("job_lock_busy backend=redis name=%s", name)
@@ -50,7 +50,10 @@ class RedisJobLock(JobLock):
 
     def release(self, name: str) -> None:
         with self._mutex:
-            token = self._tokens.pop(name, None)
+            tokens = self._tokens.get(name)
+            token = tokens.pop(0) if tokens else None
+            if tokens == []:
+                self._tokens.pop(name, None)
         if token is None:
             return
         key = f"{self.prefix}{name}"

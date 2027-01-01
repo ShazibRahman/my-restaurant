@@ -75,7 +75,7 @@
       <div class="role-dialog-body">
         <div class="role-basics">
           <div class="field">
-            <label for="role-dialog-name">Role name</label>
+            <label for="role-dialog-name">Role name <span class="required" aria-hidden="true">*</span></label>
             <input class="input" id="role-dialog-name" name="name" maxlength="80" required>
           </div>
           <div class="field">
@@ -88,11 +88,12 @@
             <strong>Permissions</strong>
             <span class="permission-summary" data-permission-summary></span>
           </div>
-          <div class="permission-builder" data-permission-builder>
-            <div class="permission-builder-loading">Loading permissions…</div>
+          <div class="permission-builder" data-permission-builder aria-live="polite">
+            <div class="permission-builder-loading" role="status">Loading permissions…</div>
           </div>
         </div>
-        <p class="permission-hint">Selecting an action automatically includes its View permission. Clear a module's View permission to clear the module.</p>
+        <p class="error-text" id="role-dialog-error" role="alert" tabindex="-1" hidden></p>
+        <p class="permission-hint">At least one permission is required. Selecting an action automatically includes its View permission. Clear a module's View permission to clear the module.</p>
       </div>
       <div class="role-dialog-actions">
         <button class="btn btn-outline" type="button" data-role-dialog-close>Cancel</button>

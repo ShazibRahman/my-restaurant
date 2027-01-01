@@ -5,6 +5,7 @@
   let dirty = false;
   let saving = false;
   let photoReadToken = 0;
+  let fieldErrorSeq = 0;
 
   function getDialog(id) {
     return id ? document.getElementById(id) : null;
@@ -110,6 +111,48 @@
     if (body) body.scrollTop = 0;
   }
 
+  function clearFieldError(input) {
+    if (!input) return;
+    input.removeAttribute("aria-invalid");
+    const errorId = input.dataset.fieldErrorId;
+    if (!errorId) return;
+    const described = (input.getAttribute("aria-describedby") || "")
+      .split(/\s+/).filter(function (id) { return id && id !== errorId; });
+    if (described.length) input.setAttribute("aria-describedby", described.join(" "));
+    else input.removeAttribute("aria-describedby");
+    const error = document.getElementById(errorId);
+    if (error) error.remove();
+    delete input.dataset.fieldErrorId;
+  }
+
+  function clearFieldErrors(form) {
+    if (!form) return;
+    form.querySelectorAll('[aria-invalid="true"]').forEach(clearFieldError);
+  }
+
+  function showFieldError(input) {
+    if (!input) return;
+    let errorId = input.dataset.fieldErrorId;
+    if (!errorId) {
+      fieldErrorSeq += 1;
+      errorId = "menu-field-error-" + fieldErrorSeq;
+      input.dataset.fieldErrorId = errorId;
+      const described = (input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+      if (!described.includes(errorId)) described.push(errorId);
+      input.setAttribute("aria-describedby", described.join(" "));
+    }
+    input.setAttribute("aria-invalid", "true");
+    let error = document.getElementById(errorId);
+    if (!error) {
+      error = document.createElement("span");
+      error.className = "error-text field-error";
+      error.id = errorId;
+      const wrap = input.closest(".field") || input.closest(".photo-controls") || input.parentElement;
+      if (wrap) wrap.appendChild(error);
+    }
+    error.textContent = input.validationMessage || "Check this field and try again.";
+  }
+
   function resetSaveButton(dialog) {
     const button = dialog.querySelector("[data-menu-save]");
     if (!button) return;
@@ -124,6 +167,7 @@
     if (form) {
       form.reset();
       form.classList.remove("was-validated");
+      clearFieldErrors(form);
     }
     restorePhoto(dialog);
     hideError(dialog);
@@ -271,6 +315,7 @@
     if (!dialog || dialog !== activeDialog) return;
     dirty = true;
     hideError(dialog);
+    if (target.matches && target.matches(".input, select, textarea")) clearFieldError(target);
     if (event.type !== "change") return;
     if (target.matches("[data-photo-input]")) previewSelectedFile(dialog);
     if (target.matches("[data-photo-remove]")) handlePhotoRemove(dialog);
@@ -285,9 +330,12 @@
     const dialog = form.closest("[data-menu-dialog]");
     if (!dialog || saving) return;
     hideError(dialog);
+    clearFieldErrors(form);
     form.classList.add("was-validated");
     if (!form.checkValidity()) {
-      const firstInvalid = form.querySelector(":invalid");
+      const invalidFields = Array.from(form.querySelectorAll(":invalid"));
+      invalidFields.forEach(showFieldError);
+      const firstInvalid = invalidFields[0];
       showError(dialog, "Check the highlighted fields and try again.");
       if (firstInvalid) {
         try { firstInvalid.focus({preventScroll: false}); } catch (e) { firstInvalid.focus(); }

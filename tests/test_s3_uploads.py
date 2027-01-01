@@ -214,7 +214,7 @@ class S3UploadRouteTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def client(self):
-        c = TestClient(self.app)
+        c = helpers.test_client(self.app)
         self._clients.append(c)
         return c
 
@@ -365,7 +365,7 @@ class S3UploadRouteTests(unittest.TestCase):
         self.addCleanup(other.cleanup)
         app, _root = helpers.make_app(other.name)
         try:
-            c = TestClient(app)
+            c = helpers.test_client(app)
             c.post("/admin/login", data={"username": "admin", "password": "s3cretpass"}, follow_redirects=False)
             r = c.post("/admin/items", data={
                 "category_id": str(self.ids["main_id"]), "name": "Corrupt", "price": "1.00",

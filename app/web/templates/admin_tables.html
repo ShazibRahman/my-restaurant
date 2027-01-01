@@ -17,11 +17,11 @@
 <details class="card panel">
   <summary class="panel-summary"><h2>Add a table</h2><span class="btn btn-outline btn-sm">New table</span></summary>
   <form method="post" action="{{ admin_base }}/tables" class="form-grid">
-    <div class="field" style="grid-column: span 2;">
+    <div class="field wide">
       <label for="table-name">Table name</label>
       <input class="input" id="table-name" name="name" maxlength="100" required placeholder="e.g. Table 6, Terrace 2">
     </div>
-    <div class="field"><label>&nbsp;</label><button class="btn" type="submit">Add table</button></div>
+    <div class="field"><button class="btn" type="submit">Add table</button></div>
   </form>
 </details>
 {% endif %}
@@ -45,12 +45,14 @@
       <a class="btn btn-outline btn-sm" href="{{ admin_base }}/tables/{{ t.id }}/receipt" target="_blank" rel="noopener">Print table receipt</a>
       {% else %}
       <button class="btn btn-outline btn-sm" type="button" disabled title="No billable orders to print">Print table receipt</button>
+      <span class="small muted disabled-reason">No billable orders yet</span>
       {% endif %}
       {% if can('tables:edit') %}
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/reset-orderer">
         <input type="hidden" name="generation" value="{{ t.generation }}">
         <button class="btn btn-outline btn-sm" type="submit" {% if not t.orderer_locked %}disabled title="No active orderer to reset"{% endif %}>Reset orderer</button>
       </form>
+      {% if not t.orderer_locked %}<span class="small muted disabled-reason">No active orderer yet</span>{% endif %}
       <form method="post" action="{{ admin_base }}/tables/{{ t.id }}/close"
             data-confirm="Close {{ t.name }} for a new group? Current phones will have to scan the QR again."
             data-confirm-label="Close table">

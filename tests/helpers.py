@@ -1,6 +1,8 @@
 import time
 from pathlib import Path
 
+from fastapi.testclient import TestClient
+
 from app.backend.database import immediate_begin
 from app.backend.models import AdminUser, NotificationRead, Role
 from app.backend.repositories import (
@@ -16,12 +18,23 @@ from app.backend.services import MenuService, TableService
 from app.main import create_app
 
 SECRET = b"0123456789abcdef0123456789abcdef"
+STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "web" / "static"
+STATIC_CSS_FILES = ("tokens.css", "style.css", "admin.css", "customer.css", "responsive.css")
+
+
+def read_static_css() -> str:
+    return "\n".join((STATIC_DIR / name).read_text() for name in STATIC_CSS_FILES)
 
 
 def reset_redis_client():
     from app.backend.config.redis_client import RedisClient
 
     RedisClient.reset()
+
+
+def test_client(app, *, base_url: str = "http://testserver", **kwargs) -> TestClient:
+    origin = base_url.rstrip("/")
+    return TestClient(app, base_url=base_url, headers={"Origin": origin}, **kwargs)
 
 
 def make_app(tmpdir: str, **overrides):

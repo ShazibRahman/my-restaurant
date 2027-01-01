@@ -5,7 +5,7 @@
   <div class="card error-card">
     <h1>We couldn't do that</h1>
     <p class="muted" style="margin-bottom: 20px;">{{ message }}</p>
-    <a class="btn" href="/">Back to start</a>
+    <a class="btn" href="{{ error_home_url|default('/') }}">{{ error_home_label|default('Back to start') }}</a>
   </div>
 </div>
 {% endblock %}

@@ -33,7 +33,7 @@ class RateLimitAppTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def client(self):
-        client = TestClient(self.app)
+        client = helpers.test_client(self.app)
         self._clients.append(client)
         return client
 

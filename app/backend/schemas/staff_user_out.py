@@ -14,3 +14,5 @@ class StaffUserOut(OutModel):
     last_login_at: int | None
     created_at: int
     status: str
+    is_self: bool = False
+    can_manage: bool = False

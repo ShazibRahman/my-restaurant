@@ -25,6 +25,7 @@ from .order_rules import (
     admin_can_edit,
     admin_next_statuses,
     customer_edit_block,
+    customer_edit_seconds_remaining,
     line_total_cents,
     order_total_cents,
     validate_item_dict,
@@ -183,6 +184,10 @@ class OrderService:
                     is_owner=is_owner,
                     can_edit_order=(
                         is_owner and customer_edit_block(order.status, order.created_at, now) is None
+                    ),
+                    editable_seconds_remaining=(
+                        customer_edit_seconds_remaining(order.status, order.created_at, now)
+                        if is_owner else None
                     ),
                     lines=[_line_out(ln) for ln in order.lines],
                     staff_note=notes.get(order.id),
@@ -346,6 +351,8 @@ class OrderService:
                     or order.table_id != table_id or order.generation != generation
                 ):
                     raise NotFoundError("Order not found.")
+            if order.status == CANCELLED:
+                raise NotFoundError("No receipt is available for a cancelled order.")
             return _receipt_out(order, order.table.name)
 
     def get_table_receipt(self, table_id: int, generation: int | None = None) -> TableReceiptOut:

@@ -3,6 +3,7 @@ import unittest
 from pydantic import ValidationError as PydanticValidationError
 
 from app.backend.schemas import (
+    AnalyticsDayOut,
     CartOrderIn,
     CategoryIn,
     CustomerOrderOut,
@@ -131,12 +132,24 @@ class SchemaTests(unittest.TestCase):
         self.assertNotIn("is_beverage", line.model_dump())
         order = CustomerOrderOut(
             id=9, status="placed", total_cents=10000, version=1, created_at=1000, is_owner=True,
-            can_edit_order=True, lines=[line],
+            can_edit_order=True, editable_seconds_remaining=42, lines=[line],
         )
         dumped = order.model_dump()
+        self.assertEqual(dumped["editable_seconds_remaining"], 42)
+        self.assertIsNone(CustomerOrderOut(
+            id=10, status="cancelled", total_cents=10000, version=1, created_at=1000,
+            is_owner=True, can_edit_order=False, lines=[line],
+        ).editable_seconds_remaining)
         self.assertNotIn("session_id", dumped)
         self.assertNotIn("can_edit_drinks", dumped)
         self.assertNotIn("drink_choices", dumped)
+
+        day = AnalyticsDayOut(
+            day=1, date_iso="2027-01-01",
+            date_label="Friday, 01 January 2027", earnings_cents=1000, orders_count=1,
+            is_selected=True, is_today=False,
+        )
+        self.assertEqual(day.date_label, "Friday, 01 January 2027")
 
         receipt = ReceiptOut(order_id=9, table_name="Table 1", status="placed", created_at=1000,
                              lines=[line], total_cents=10000)

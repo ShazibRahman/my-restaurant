@@ -88,7 +88,7 @@ class RoleRoutesTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.app, _ = helpers.make_app(self.tmp.name)
-        self.client = TestClient(self.app)
+        self.client = helpers.test_client(self.app)
         helpers.login_admin(self.client)
 
     def tearDown(self):
@@ -153,7 +153,7 @@ class RoleRoutesTests(unittest.TestCase):
             "data-permission-summary",
         ):
             self.assertIn(snippet, js)
-        css = (STATIC_DIR / "style.css").read_text()
+        css = helpers.read_static_css()
         self.assertIn(
             ".role-dialog .role-form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0; }",
             css,
@@ -181,9 +181,7 @@ class RoleRoutesTests(unittest.TestCase):
         self.assertIn("Close and reopen to try again.", catch_block)
 
     def test_mobile_role_dialog_selector_matches_base_specificity(self):
-        from tests.test_app import STATIC_DIR
-
-        css = (STATIC_DIR / "style.css").read_text()
+        css = helpers.read_static_css()
         mobile = css.split("@media (max-width: 700px) {", 1)[1]
         self.assertIn(".user-edit-dialog.role-dialog { max-height: 92vh; }", mobile)
         self.assertIn(".user-edit-dialog.role-dialog { width: calc(100vw - 16px); }", mobile)
@@ -199,7 +197,7 @@ class RoleRoutesTests(unittest.TestCase):
         self.assertEqual(modules[0]["permissions"][0],
                          {"id": "orders:view", "name": "View Orders"})
         helpers.seed_staff(self.app, "staff@example.com", ["settings:view"])
-        staff = TestClient(self.app)
+        staff = helpers.test_client(self.app)
         try:
             helpers.login_admin(staff, username="staff@example.com", password="s3cretpass")
             self.assertEqual(staff.get("/admin/roles/permissions").status_code, 403)
@@ -224,7 +222,7 @@ class RoleRoutesTests(unittest.TestCase):
                     select(AuditLog.target_id).where(AuditLog.action == "role_created")
                 )
         # Non-super cannot access the page.
-        staff_client = TestClient(self.app)
+        staff_client = helpers.test_client(self.app)
         try:
             helpers.login_admin(staff_client, username="staff@example.com", password="s3cretpass")
             path = self.app.state.admin_path + "/roles"

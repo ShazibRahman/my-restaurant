@@ -134,8 +134,18 @@ class AccountTokenService:
             )
             return dto
 
-    def delete_token(self, raw_token: str) -> None:
+    def delete_token(self, raw_token: str, *, rollback_activation: bool = False) -> None:
         if not isinstance(raw_token, str) or not raw_token:
             return
         with immediate_begin(self.session):
-            self.tokens.delete_by_hash(self._hash(raw_token))
+            token_hash = self._hash(raw_token)
+            if rollback_activation:
+                row = self.tokens.get_by_hash(token_hash)
+                if row is not None and row.purpose == PURPOSE_ACTIVATION:
+                    user = self.users.get_by_id(row.admin_user_id)
+                    if (user is not None and user.is_active
+                            and user.password_initialized_at is None
+                            and not user.is_super_admin):
+                        user.is_active = False
+                        self.session.flush()
+            self.tokens.delete_by_hash(token_hash)

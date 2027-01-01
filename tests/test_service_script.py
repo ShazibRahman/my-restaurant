@@ -155,6 +155,50 @@ class ServiceScriptTests(unittest.TestCase):
             self.assertIn("Invalid UVICORN_WORKERS", start_result.stderr)
             self.assertIn("sync --frozen", log.read_text(encoding="utf-8"))
 
+    def test_service_command_disables_uvicorn_server_header(self):
+        self.assertIn("--no-server-header", (ROOT / "scripts/service.sh").read_text(encoding="utf-8"))
+
+    def test_watchdog_identity_rejects_decoy_and_rotates_startup_log(self):
+        script = ROOT / "scripts/service.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "startup.log"
+            log.write_text("x" * 20, encoding="utf-8")
+            log.chmod(0o644)
+            rotated = subprocess.run(
+                ["bash", "-c", (
+                    f'source "{script}"; rotate_startup_log "{log}" 10; '
+                    f'printf "%s %s\\n" "$(stat -c %a "{log}")" "$(stat -c %s "{log}")"'
+                )],
+                capture_output=True, text=True, timeout=10, check=True,
+            ).stdout.strip()
+            self.assertEqual(rotated, "600 0")
+            self.assertEqual((Path(tmp) / "startup.log.1").read_text(encoding="utf-8"), "x" * 20)
+            self.assertEqual(os.stat(Path(tmp) / "startup.log.1").st_mode & 0o777, 0o600)
+            self.assertEqual(os.stat(log).st_mode & 0o777, 0o600)
+
+        decoy = subprocess.Popen(
+            [
+                "bash", "-c", "while true; do sleep 5; done", "_",
+                str(ROOT), str(ROOT / "data/logs/startup.log"),
+                str(ROOT / ".venv/bin/uvicorn"), "main:app",
+                "--host", "0.0.0.0", "--port", "8765",
+            ],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            result = subprocess.run(
+                ["bash", "-c", (
+                    f'source "{script}"; '
+                    f'if is_watchdog_process {decoy.pid}; then echo WATCHDOG; else echo NO_WATCHDOG; fi; '
+                    f'if is_our_process {decoy.pid}; then echo SERVICE; else echo NO_SERVICE; fi'
+                )],
+                capture_output=True, text=True, timeout=10, check=True,
+            ).stdout.strip().splitlines()
+            self.assertEqual(result, ["NO_WATCHDOG", "NO_SERVICE"])
+        finally:
+            decoy.terminate()
+            decoy.wait(timeout=5)
+
     def test_first_run_recomputes_proxy_ips_after_fake_uv_sync_creates_venv(self):
         with tempfile.TemporaryDirectory() as tmp:
             temp_root = Path(tmp)
