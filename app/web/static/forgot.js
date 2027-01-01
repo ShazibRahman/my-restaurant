@@ -1,29 +1,33 @@
 (function () {
   const cooldown = document.getElementById("forgot-cooldown");
+  const live = document.getElementById("forgot-cooldown-live");
   const form = document.getElementById("forgot-form");
   const button = document.getElementById("forgot-submit");
   let seconds = cooldown ? (parseInt(cooldown.dataset.seconds || "0", 10) || 0) : 0;
   let submitting = false;
+  let timer = null;
 
   function renderCountdown() {
-    if (!cooldown) return;
     if (seconds <= 0) {
-      cooldown.hidden = true;
+      if (cooldown) cooldown.hidden = true;
       if (button && !submitting) {
         button.disabled = false;
         button.textContent = "Send reset link";
       }
+      if (live && !submitting) live.textContent = "You can request another reset link now.";
       return;
     }
-    const minutes = Math.floor(seconds / 60);
-    const rest = String(seconds % 60).padStart(2, "0");
-    cooldown.textContent = "You can request another link in " + minutes + ":" + rest + ".";
+    if (cooldown) {
+      const minutes = Math.floor(seconds / 60);
+      const rest = String(seconds % 60).padStart(2, "0");
+      cooldown.textContent = "You can request another link in " + minutes + ":" + rest + ".";
+    }
     if (button && !submitting) {
       button.disabled = true;
       button.textContent = "Send reset link";
     }
     seconds -= 1;
-    window.setTimeout(renderCountdown, 1000);
+    timer = window.setTimeout(renderCountdown, 1000);
   }
 
   if (form && button) {
@@ -33,6 +37,7 @@
         return;
       }
       submitting = true;
+      if (timer) window.clearTimeout(timer);
       button.disabled = true;
       button.textContent = "Sending…";
     });

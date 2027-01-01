@@ -6,7 +6,11 @@ from sqlalchemy.orm import Session
 from ..database import immediate_begin
 from ..exceptions import DomainValidationError, ForbiddenError, NotFoundError
 from ..models import AdminUser, MAX_ID
-from ..repositories import AdminPasswordResetRepository, AdminUserRepository
+from ..repositories import (
+    AdminPasswordResetRepository,
+    AdminUserRepository,
+    SettingsRepository,
+)
 from ..schemas import AdminUserOut
 from ..schemas._validators import clean_admin_identity, is_email
 from ..security import PasswordHasher
@@ -57,6 +61,11 @@ class AdminAuthService:
         if reset:
             clean = self._clean_username(username) if username is not None else None
             with immediate_begin(self.session):
+                settings = SettingsRepository(self.session)
+                consumed = settings.get("admin_reset_password_consumed")
+                if consumed is not None and self._hasher.verify(consumed.value, password):
+                    logger.info("admin_reset_skipped reason=already_consumed")
+                    return None
                 existing_super = self.users.get_super_admin(include_deleted=True)
                 user = existing_super or self.users.get_first()
                 now = int(time.time())
@@ -87,6 +96,7 @@ class AdminAuthService:
                     user.session_version = user.session_version + 1
                     user.is_active = True
                     AdminPasswordResetRepository(self.session).delete_for_user(user.id)
+                settings.set("admin_reset_password_consumed", hashed)
                 self.session.flush()
                 return self._dto(user)
         with immediate_begin(self.session):

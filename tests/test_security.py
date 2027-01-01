@@ -1,6 +1,8 @@
 import threading
 import unittest
 
+import tests.helpers as helpers
+
 from app.backend.security import LoginThrottle, PasswordHasher, RequestBodyLimitMiddleware, RequestLimiter
 
 
@@ -177,7 +179,7 @@ class RequestBodyLimitMiddlewareTests(unittest.TestCase):
 
         app = Starlette(routes=[Route("/", echo, methods=["POST"])])
         app.add_middleware(RequestBodyLimitMiddleware, max_bytes=max_bytes)
-        return TestClient(app)
+        return helpers.test_client(app)
 
     def test_rejects_oversized_body(self):
         client = self._client(10)
@@ -210,7 +212,7 @@ class RequestBodyLimitMiddlewareTests(unittest.TestCase):
 
         app = Starlette(routes=[Route("/", echo, methods=["POST"])])
         app.add_middleware(RequestBodyLimitMiddleware, max_bytes=10_000)
-        client = TestClient(app)
+        client = helpers.test_client(app)
         chunks = [str(i % 10).encode("ascii") for i in range(3_000)]
         response = client.post("/", content=iter(chunks))
         self.assertEqual(response.status_code, 200)

@@ -155,7 +155,7 @@ def create_app(
             ban_seconds=bot_config.ban_seconds,
         )
         app.state.password_reset_limiter = RequestLimiter(
-            limit=5, write_limit=5, window_seconds=900,
+            limit=30, write_limit=5, window_seconds=900,
             store=RedisFixedWindowStore(redis_client, hasher, namespace="v1:request:password-reset"),
         )
         default_reset_cooldown = RedisResetCooldown(
@@ -182,7 +182,7 @@ def create_app(
             window_seconds=bot_config.window_seconds,
             ban_seconds=bot_config.ban_seconds,
         )
-        app.state.password_reset_limiter = RequestLimiter(limit=5, write_limit=5, window_seconds=900)
+        app.state.password_reset_limiter = RequestLimiter(limit=30, write_limit=5, window_seconds=900)
         default_reset_cooldown = InMemoryResetCooldown(ttl_seconds=120)
         default_account_cooldown = InMemoryResetCooldown(
             ttl_seconds=account_token_config.email_cooldown_seconds

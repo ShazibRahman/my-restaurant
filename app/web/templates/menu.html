@@ -13,7 +13,7 @@
       {% if table_has_orders %}
       <a class="orders-link" href="/orders" data-orders-link>View orders →</a>
       {% else %}
-      <span class="orders-link is-disabled" role="button" tabindex="0" aria-disabled="true" data-orders-link title="No orders yet at this table" aria-label="View orders — no orders yet at this table">View orders →</span>
+      <button class="orders-link is-disabled" type="button" data-orders-link data-orders-disabled="true" aria-disabled="true" title="No orders yet at this table" aria-label="View orders — no orders yet at this table. Add items and place an order first.">View orders →</button>
       {% endif %}
     </div>
   </header>
@@ -69,9 +69,9 @@
           </div>
           <div class="dish-bottom">
             <span class="price">{{ currency_symbol }}{{ item.price_cents | money }}</span>
-            <div class="stepper" aria-label="Quantity for {{ item.name }}">
+            <div class="stepper" role="group" aria-label="Quantity for {{ item.name }}">
               <button type="button" data-dec aria-label="Remove one {{ item.name }}"{% if not is_orderer %} disabled{% endif %}>−</button>
-              <span class="count" data-qty-display>0</span>
+              <output class="count" data-qty-display aria-live="polite" aria-atomic="true">0</output>
               <button type="button" data-inc aria-label="Add one {{ item.name }}"{% if not is_orderer %} disabled{% endif %}>+</button>
             </div>
           </div>
@@ -94,6 +94,7 @@
   <div class="cart-bar" role="region" aria-label="Your cart">
     <div class="cart-lines" id="cart-lines"><div class="cart-empty">Your cart is empty — add something from the menu.</div></div>
     {% if not is_orderer %}<div class="cart-viewonly" role="note">View-only — another phone is ordering at this table.</div>{% endif %}
+    <p class="sr-only" id="cart-status" role="status" aria-live="polite"></p>
     <div class="cart-foot">
       <div class="cart-total">
         <span>Your total</span>

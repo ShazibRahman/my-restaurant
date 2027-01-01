@@ -2,6 +2,7 @@
 {% block title %}Orders · Admin{% endblock %}
 {% block content %}
 <div id="orders-live" data-refresh-seconds="10" data-revision="{{ live_revision }}">
+<div class="flash err orders-stale" id="orders-stale" role="status" aria-live="polite" hidden>Live updates paused — we couldn't refresh the board. Refresh this page or check your connection.</div>
 <div class="page-head">
   <div>
     <h1>Orders</h1>
@@ -77,10 +78,10 @@
       {% if can('orders:edit') %}
       {% for target in order.next_statuses %}
       <form method="post" action="{{ admin_base }}/orders/{{ order.id }}/status"
-            {% if target == 'cancelled' %}data-confirm="Cancel order #{{ order.id }}?" data-confirm-label="Cancel order"{% endif %}>
+            {% if target == 'cancelled' %}data-confirm="Cancel order #{{ order.id }}? This cannot be undone." data-confirm-title="Cancel order?" data-confirm-label="Cancel order" data-confirm-tone="danger"{% elif target == 'served' %}data-confirm="Mark order #{{ order.id }} as served? This is final and removes it from the kitchen board." data-confirm-title="Mark as served?" data-confirm-label="Mark served"{% endif %}>
         <input type="hidden" name="new_status" value="{{ target }}">
         <input type="hidden" name="version" value="{{ order.version }}">
-        <button class="btn btn-sm {{ 'btn-outline' if target == 'preparing' else ('btn-danger' if target == 'cancelled' else '') }}" type="submit">
+        <button class="btn btn-sm {{ 'btn-danger' if target == 'cancelled' else ('' if (order.status == 'placed' and target == 'preparing') or (order.status == 'preparing' and target == 'served') else 'btn-outline') }}" type="submit">
           {% if target == 'preparing' %}Start preparing{% elif target == 'served' %}Mark served{% else %}Cancel order{% endif %}
         </button>
       </form>
@@ -108,7 +109,11 @@
     <span class="item-list" title="{{ order.table_name }} · {% for line in order.lines %}{{ line.qty }}× {{ line.name }}{% if not loop.last %}, {% endif %}{% endfor %}">{{ order.table_name }} · {% for line in order.lines %}{{ line.qty }}× {{ line.name }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
     <span class="status-col"><span class="pill {{ order.status }}">{{ order.status | capitalize }}</span></span>
     <span class="num">{{ currency_symbol }}{{ order.total_cents | money }}</span>
+    {% if order.status != 'cancelled' %}
     <a class="small" href="{{ admin_base }}/orders/{{ order.id }}/receipt" target="_blank" rel="noopener">Print receipt</a>
+    {% else %}
+    <span class="small muted">Not billed</span>
+    {% endif %}
   </div>
   {% endfor %}
 </div>

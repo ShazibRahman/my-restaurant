@@ -103,18 +103,24 @@
     const btn = document.getElementById('place-order-btn');
     if (btn && !btn.dataset.locked) btn.disabled = !canOrder || Object.keys(cart).length === 0;
   }
+  function announceCart(message) {
+    const status = document.getElementById('cart-status');
+    if (status) status.textContent = message;
+  }
   cards.forEach(card => {
     card.querySelector('[data-inc]').addEventListener('click', () => {
       if (!canOrder) return;
       const id = card.dataset.itemId;
       cart[id] = Math.min(20, (cart[id] || 0) + 1);
       save();
+      announceCart('Added ' + card.dataset.name + ', quantity ' + cart[id] + '. Total ' + document.getElementById('cart-total').textContent + '.');
     });
     card.querySelector('[data-dec]').addEventListener('click', () => {
       if (!canOrder) return;
       const id = card.dataset.itemId;
       cart[id] = Math.max(0, (cart[id] || 0) - 1);
       save();
+      announceCart((cart[id] ? 'Updated ' + card.dataset.name + ', quantity ' + cart[id] : 'Removed ' + card.dataset.name) + '. Total ' + document.getElementById('cart-total').textContent + '.');
     });
   });
   form.addEventListener('submit', function (e) {
@@ -135,6 +141,8 @@
 
   const ordersLinks = document.querySelectorAll('[data-orders-link]');
   const menuInfo = document.getElementById('menu-info');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  function scrollBehavior() { return reducedMotion.matches ? 'auto' : 'smooth'; }
   function showMenuWarning(message) {
     const serverFlash = document.querySelector('.customer-wrap > .flash.info:not(#menu-info)');
     const target = serverFlash || menuInfo;
@@ -144,7 +152,7 @@
     target.textContent = message;
     target.tabIndex = -1;
     target.focus({preventScroll: true});
-    target.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    target.scrollIntoView({behavior: scrollBehavior(), block: 'nearest'});
   }
   function disableOrdersLinks() {
     ordersLinks.forEach(link => {
@@ -154,16 +162,13 @@
     });
   }
   ordersLinks.forEach(link => {
-    if (link.tagName !== 'A') {
-      link.addEventListener('keydown', function (event) {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        link.click();
-      });
-    }
     link.addEventListener('click', async function (event) {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
+      if (link.dataset.ordersDisabled === 'true') {
+        showMenuWarning('No orders yet for this table. Add items and place an order first.');
+        return;
+      }
       try {
         const response = await fetch(link.getAttribute('href') || '/orders', {
           cache: 'no-store', redirect: 'follow', headers: {'Accept': 'text/html'},
@@ -178,8 +183,11 @@
           disableOrdersLinks();
           showMenuWarning('Your session has expired. Please scan the QR code on your table again.');
         } else if (response.status === 403) {
+          const qrChanged = /QR code changed/i.test(await response.clone().text());
           disableOrdersLinks();
-          showMenuWarning('This table was reset. Please scan the QR code again.');
+          showMenuWarning(qrChanged
+            ? 'This table\'s QR code changed. Please scan the current QR code on your table again.'
+            : 'This table was reset. Please scan the QR code again.');
         } else {
           showMenuWarning('Could not load orders right now. Please try again.');
         }

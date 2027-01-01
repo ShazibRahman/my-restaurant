@@ -30,5 +30,5 @@ class AdminSession:
         response.set_cookie(cls.COOKIE_NAME, value, max_age=cls.MAX_AGE, **cookie_attrs(request))
 
     @classmethod
-    def clear(cls, response: Response) -> None:
-        response.delete_cookie(cls.COOKIE_NAME, path="/")
+    def clear(cls, request: Request, response: Response) -> None:
+        response.delete_cookie(cls.COOKIE_NAME, **cookie_attrs(request))

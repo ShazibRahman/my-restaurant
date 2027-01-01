@@ -39,7 +39,7 @@ class HttpBase(unittest.TestCase):
         self.tmp.cleanup()
 
     def client(self) -> TestClient:
-        c = TestClient(self.app)
+        c = helpers.test_client(self.app)
         self._clients.append(c)
         return c
 
@@ -124,7 +124,7 @@ class CustomerAppTests(HttpBase):
         self.assertIn("event.persisted", js)
 
     def test_ui_mobile_targets_overlay_and_disabled_states(self):
-        css = (STATIC_DIR / "style.css").read_text()
+        css = helpers.read_static_css()
         for snippet in (
             "min-height: 44px",
             "body.sidebar-open .toast-stack { display: none; }",
@@ -146,12 +146,29 @@ class CustomerAppTests(HttpBase):
             OrderService(session).set_status(1, "cancelled")
         page = alice.get("/orders").text
         self.assertIn("cancelled and is not billed", page)
-        self.assertIn("Order total (cancelled — not billed)", page)
+        self.assertIn("Cancelled — not billed", page)
+        self.assertIn("was ₹250.00", page)
+        self.assertNotIn("Order total (cancelled — not billed)", page)
+        self.assertNotIn('href="/orders/1/receipt"', page)
         self.assertIn("₹0.00", page)
         sara = self.scan()
         other_page = sara.get("/orders").text
         self.assertIn("cancelled and is not billed", other_page)
+        self.assertNotIn('href="/orders/1/receipt"', other_page)
         self.assertNotIn("Placed by another phone", other_page)
+
+    def test_customer_order_edit_countdown_and_lock_controls(self):
+        alice = self.scan()
+        cart = json.dumps({str(self.ids["biryani"]): 1})
+        alice.post("/orders", data={"cart": cart}, follow_redirects=False)
+        page = alice.get("/orders").text
+        self.assertIn("data-edit-countdown", page)
+        self.assertIn('data-seconds="', page)
+        self.assertIn("data-edit-locked-message", page)
+        self.assertNotIn('role="Timer"', page)
+        js = (STATIC_DIR / "orders.js").read_text()
+        for snippet in ("lockControls", "data-edit-countdown", "control.disabled = true", "lockedMessage"):
+            self.assertIn(snippet, js)
 
     def test_custom_confirm_dialog_replaces_browser_confirm(self):
         alice = self.scan()
@@ -578,7 +595,7 @@ class CustomerAppTests(HttpBase):
         # restart persistence with generated secret file
         with tempfile.TemporaryDirectory() as other:
             app1, _ = helpers.make_app(other, secret_key=None)
-            c1 = TestClient(app1)
+            c1 = helpers.test_client(app1)
             try:
                 helpers.scan_table(c1, helpers.seed_menu_and_table(app1)["qr_token"])
                 cookies = dict(c1.cookies)
@@ -588,7 +605,7 @@ class CustomerAppTests(HttpBase):
             self.assertTrue(key_file.exists())
             self.assertEqual(os.stat(key_file).st_mode & 0o777, 0o600)
             app2, _ = helpers.make_app(other, secret_key=None)
-            c2 = TestClient(app2)
+            c2 = helpers.test_client(app2)
             try:
                 for k, v in cookies.items():
                     c2.cookies.set(k, v)
@@ -656,7 +673,7 @@ class AdminAppTests(HttpBase):
 
         with tempfile.TemporaryDirectory() as other:
             app_no, _ = helpers.make_app(other, admin_password=None)
-            c3 = TestClient(app_no)
+            c3 = helpers.test_client(app_no)
             try:
                 r = c3.get("/admin/login")
                 self.assertEqual(r.status_code, 200)
@@ -981,8 +998,12 @@ class AdminAppTests(HttpBase):
         r = admin.get("/admin/analytics")
         self.assertEqual(r.status_code, 200)
         for text in ("Reports &amp; earnings", "Earnings · selected day", "290.00", "Best sellers", "Coke", "Biryani",
-                     'class="chart-svg"', "cal-grid", "Open right now", "Coke"):
+                     'class="chart-svg"', "cal-grid", "Open right now", "Coke",
+                     'aria-current="date"', 'class="chart-scroll"', "View chart data",
+                     "Daily earnings for the 14 days ending", "Sales by hour for"):
             self.assertIn(text, r.text)
+        self.assertIn('class="cal-scroll" tabindex="0" role="region"', r.text)
+        self.assertIn("scroll sideways", r.text.lower())
         self.assertIn("/analytics", admin.get("/admin/orders").text)
         html = admin.get("/admin/analytics").text
         self.assertNotIn('type="hidden" name="month"', html)
@@ -1022,11 +1043,17 @@ class AdminAppTests(HttpBase):
         self.assertEqual(r.status_code, 200)
         self.assertNotIn('http-equiv="refresh"', r.text)
         self.assertNotIn("Set a quantity to 0", r.text)
+        self.assertEqual(r.text.count('name="reason"'), 1)
+        self.assertIn("novalidate", r.text)
+        self.assertIn('name="add_item_id"', r.text)
+        self.assertIn('name="add_qty"', r.text)
+        self.assertIn('data-confirm-title="Delete item?"', r.text)
+        self.assertIn('aria-describedby="order-change-hint order-change-error"', r.text)
         self.assertIn('<input type="hidden" name="version" value="2">', r.text)
         self.assertIn(f'name="item_{self.ids["biryani"]}"', r.text)
         self.assertIn(f'name="item_{self.ids["coke"]}"', r.text)
-        self.assertIn(f'action="/admin/orders/1/items/{self.ids["coke"]}/delete"', r.text)
-        self.assertIn('action="/admin/orders/1/items/add"', r.text)
+        self.assertIn(f'formaction="/admin/orders/1/items/{self.ids["coke"]}/delete"', r.text)
+        self.assertIn('formaction="/admin/orders/1/items/add"', r.text)
         self.assertIn('min="1"', r.text)
         # stale admin status form from version 1 is rejected
         r = admin.post("/admin/orders/1/status", data={"new_status": "served", "version": "1"}, follow_redirects=False)
@@ -1035,21 +1062,27 @@ class AdminAppTests(HttpBase):
         # update biryani qty; delete coke with its explicit Delete button endpoint
         r = admin.post("/admin/orders/1/items", data={f"item_{self.ids['biryani']}": "3", f"item_{self.ids['coke']}": "1", "version": "2", "reason": "Table asked"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
+        self.assertTrue(r.headers["location"].startswith("/admin/orders/1/edit?ok="), r.headers["location"])
         r = admin.post(f"/admin/orders/1/items/{self.ids['coke']}/delete", data={"version": "3", "reason": "Coke unavailable"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
+        self.assertTrue(r.headers["location"].startswith("/admin/orders/1/edit?ok="), r.headers["location"])
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
             order = OrderService(s).get_admin_order(1)
             self.assertEqual(order.total_cents, 75000)
             self.assertEqual({ln.item_id: ln.qty for ln in order.lines}, {self.ids["biryani"]: 3})
         self.assertEqual(admin.get("/admin/tables").text.count('name="generation" value="1"'), 3)
-        # cannot delete the last remaining line
+        # cannot delete the last remaining line; UI also disables it with guidance
+        one_line = admin.get("/admin/orders/1/edit").text
+        self.assertIn('title="An order must keep at least one item.', one_line)
+        self.assertIn("Cancel order on the Orders board", one_line)
         r = admin.post(f"/admin/orders/1/items/{self.ids['biryani']}/delete", data={"reason": "test"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertIn("err=", r.headers["location"])
         # adding paneer via the add-item form works while placed/preparing
         r = admin.post("/admin/orders/1/items/add", data={"item_id": str(self.ids["paneer"]), "qty": "1", "reason": "Added paneer"}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
+        self.assertTrue(r.headers["location"].startswith("/admin/orders/1/edit?ok="), r.headers["location"])
         with self.app.state.database.new_session() as s:
             from app.backend.services import OrderService
             self.assertEqual({ln.item_id: ln.qty for ln in OrderService(s).get_admin_order(1).lines},
@@ -1125,6 +1158,39 @@ class AdminAppTests(HttpBase):
         read = admin.get("/admin/orders/live").json()
         self.assertEqual((read["unread_count"], len(read["notifications"])), (0, 1))
         self.assertEqual(read["notifications"][0]["id"], 1)
+
+    def test_admin_order_edit_aliases_and_cancelled_recent_receipt(self):
+        alice = self.scan()
+        alice.post("/orders", data={"cart": json.dumps({str(self.ids["biryani"]): 1})}, follow_redirects=False)
+        admin = self.admin()
+        page = admin.get("/admin/orders/1/edit").text
+        self.assertEqual(page.count('name="reason"'), 1)
+        self.assertIn('name="add_item_id"', page)
+        self.assertIn('name="add_qty"', page)
+        self.assertIn("Cancel order on the Orders board", page)
+        r = admin.post("/admin/orders/1/items/add", data={
+            "add_item_id": str(self.ids["coke"]), "add_qty": "2",
+            "version": "1", "reason": "Add drinks",
+        }, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertTrue(r.headers["location"].startswith("/admin/orders/1/edit?ok="), r.headers["location"])
+        with self.app.state.database.new_session() as s:
+            from app.backend.services import OrderService
+            lines = {ln.item_id: ln.qty for ln in OrderService(s).get_admin_order(1).lines}
+            self.assertEqual(lines, {self.ids["biryani"]: 1, self.ids["coke"]: 2})
+        r = admin.post("/admin/orders/1/items", data={
+            f"item_{self.ids['biryani']}": "2", f"item_{self.ids['coke']}": "2",
+            "version": "2", "reason": "More rice",
+        }, follow_redirects=False)
+        self.assertTrue(r.headers["location"].startswith("/admin/orders/1/edit?ok="), r.headers["location"])
+        # Cancelled order vanishes from active board; recent row shows Not billed and no receipt link.
+        admin.post("/admin/orders/1/status", data={"new_status": "cancelled", "version": "3"}, follow_redirects=False)
+        board = admin.get("/admin/orders").text
+        self.assertIn("Not billed", board)
+        self.assertNotIn('href="/admin/orders/1/receipt" target="_blank" rel="noopener">Print receipt', board)
+        self.assertIn("Cancelled", board)
+        self.assertEqual(admin.get("/admin/orders/1/receipt", follow_redirects=False).status_code, 404)
+        self.assertEqual(alice.get("/orders/1/receipt", follow_redirects=False).status_code, 404)
 
     def test_notification_read_state_is_per_staff(self):
         helpers.seed_staff(
@@ -1239,8 +1305,8 @@ class AdminAppTests(HttpBase):
         with tempfile.TemporaryDirectory() as other:
             app, _ = helpers.make_app(other, public_base_url="")
             ids = helpers.seed_menu_and_table(app)
-            phone = TestClient(app)
-            https_client = TestClient(app, base_url="https://secure.example.com")
+            phone = helpers.test_client(app)
+            https_client = helpers.test_client(app, base_url="https://secure.example.com")
             try:
                 # plain http request must not receive Secure cookie
                 r = phone.get(f"/t/{ids['qr_token']}", follow_redirects=False)
@@ -1282,7 +1348,7 @@ class AdminAppTests(HttpBase):
         with tempfile.TemporaryDirectory() as other:
             app, _ = helpers.make_app(other, public_base_url="http://192.168.1.50:8000/")
             ids = helpers.seed_menu_and_table(app)
-            c = TestClient(app)
+            c = helpers.test_client(app)
             try:
                 helpers.login_admin(c)
                 r = c.get("/admin/tables/qr")
@@ -1300,7 +1366,7 @@ class AdminAppTests(HttpBase):
                 self.assertNotIn('name="public_base_url"', settings_html)
 
                 # default INR currency then change from admin settings
-                alice = TestClient(app)
+                alice = helpers.test_client(app)
                 helpers.scan_table(alice, ids["qr_token"])
                 self.assertIn("₹", alice.get("/menu").text)
                 r = c.post("/admin/settings", data={"currency_code": "usd", "currency_symbol": "$"}, follow_redirects=False)
@@ -1318,7 +1384,7 @@ class AdminAppTests(HttpBase):
         with tempfile.TemporaryDirectory() as empty_dir:
             app3, _ = helpers.make_app(empty_dir, public_base_url="")
             ids3 = helpers.seed_menu_and_table(app3)
-            c3 = TestClient(app3)
+            c3 = helpers.test_client(app3)
             try:
                 helpers.login_admin(c3)
                 r = c3.get("/admin/tables/qr")

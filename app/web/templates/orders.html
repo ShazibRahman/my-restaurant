@@ -55,7 +55,11 @@
         </div>
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end;">
           <span class="pill {{ order.status }}">{{ order.status | capitalize }}</span>
+          {% if order.status != 'cancelled' %}
           <a class="btn btn-outline btn-sm" href="/orders/{{ order.id }}/receipt">Download receipt</a>
+          {% else %}
+          <span class="small muted">No receipt — not billed</span>
+          {% endif %}
         </div>
       </div>
 
@@ -75,15 +79,19 @@
         </div>
         {% endfor %}
       </div>
-      <div class="order-total">
-        <span>{% if order.status == 'cancelled' %}Order total (cancelled — not billed){% else %}Order total{% endif %}</span>
-        <span>{{ currency_symbol }}{{ order.total_cents | money }}</span>
+      <div class="order-total {{ 'cancelled' if order.status == 'cancelled' else '' }}">
+        <span>{% if order.status == 'cancelled' %}Cancelled — not billed{% else %}Order total{% endif %}</span>
+        <span class="{{ 'muted' if order.status == 'cancelled' else 'num' }}">{% if order.status == 'cancelled' %}was {{ currency_symbol }}{{ order.total_cents | money }}{% else %}{{ currency_symbol }}{{ order.total_cents | money }}{% endif %}</span>
       </div>
 
       {% if order.can_edit_order %}
-      <div class="drinks-box">
+      <div class="drinks-box" data-edit-box>
         <h3>Change this order</h3>
         <p class="hint">You can change quantities or remove items for one minute after placing. After that, please get it changed from the counter.</p>
+        {% if order.editable_seconds_remaining is not none %}
+        <p class="hint edit-countdown" data-edit-countdown data-seconds="{{ order.editable_seconds_remaining }}">Changes lock in <strong data-edit-remaining>{{ order.editable_seconds_remaining }}</strong>s</p>
+        {% endif %}
+        <p class="hint" data-edit-locked-message role="status" hidden>The one minute to change this order has passed — please ask at the counter to change it.</p>
         <form method="post" action="/orders/{{ order.id }}/items">
           <input type="hidden" name="version" value="{{ order.version }}">
           <div class="drinks-grid">

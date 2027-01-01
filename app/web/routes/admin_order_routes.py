@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import Response
 
+from ...backend.exceptions import DomainValidationError
 from ...backend.schemas import AdminLiveOut, ItemsUpdateIn, StatusIn
 from ..dependencies import (
     admin_url,
@@ -82,13 +83,19 @@ def admin_order_receipt(request: Request, ctx: AdminCtx, order_id: int, orders: 
 
 @router.post("/orders/{order_id}/items/add", dependencies=[Depends(require_permission("orders:edit"))])
 def admin_order_item_add(request: Request, ctx: AdminCtx, order_id: int, orders: OrderSvc,
-                         item_id: int = Form(...), qty: int = Form(1),
+                         item_id: int | None = Form(None), qty: int | None = Form(None),
+                         add_item_id: int | None = Form(None), add_qty: int | None = Form(None),
                          version: str | None = Form(None), reason: str = Form("")):
     path = admin_url(request, f"/orders/{order_id}/edit")
+    resolved_item = add_item_id if add_item_id is not None else item_id
+    resolved_qty = add_qty if add_qty is not None else (qty if qty is not None else 1)
 
     def action(_data):
+        if resolved_item is None:
+            raise DomainValidationError("Choose an item to add.")
         orders.admin_update_items(
-            order_id, {item_id: qty}, expected_version=parse_version(version), reason=reason,
+            order_id, {resolved_item: resolved_qty},
+            expected_version=parse_version(version), reason=reason,
         )
 
     return execute_action(
@@ -96,7 +103,7 @@ def admin_order_item_add(request: Request, ctx: AdminCtx, order_id: int, orders:
         ok_path=path, ok_message="Item added.", error_path=path, actor=ctx.admin.username,
         log=logger,
         detail=(
-            f"order_id={order_id} item_id={item_id} qty={qty} "
+            f"order_id={order_id} item_id={resolved_item} qty={resolved_qty} "
             f"has_reason={bool(reason.strip())}"
         ),
     )
@@ -132,6 +139,7 @@ def admin_order_edit(request: Request, ctx: AdminCtx, order_id: int, menus: Menu
     existing_ids = {ln.item_id for ln in order.lines if ln.item_id is not None}
     return render_admin(request, ctx, "admin_order_edit.html", {
         "order": order, "menu": menu_tree, "menu_ids": menu_ids, "existing_ids": existing_ids,
+        "editable_line_count": len([ln for ln in order.lines if ln.item_id is not None]),
     })
 
 
@@ -139,7 +147,6 @@ def admin_order_edit(request: Request, ctx: AdminCtx, order_id: int, menus: Menu
 def admin_order_items(request: Request, ctx: AdminCtx, order_id: int, orders: OrderSvc,
                       form: dict = Depends(form_dict)):
     path = admin_url(request, f"/orders/{order_id}/edit")
-    orders_path = admin_url(request, "/orders")
 
     def parse():
         return ItemsUpdateIn(items=form)
@@ -153,7 +160,7 @@ def admin_order_items(request: Request, ctx: AdminCtx, order_id: int, orders: Or
 
     return execute_action(
         request, event="order_items_saved", parse=parse, action=action,
-        ok_path=orders_path, ok_message="Order items saved.", error_path=path,
+        ok_path=path, ok_message="Order items saved.", error_path=path,
         actor=ctx.admin.username, log=logger,
         detail=(
             f"order_id={order_id} has_reason={bool(str(form.get('reason', '')).strip())}"

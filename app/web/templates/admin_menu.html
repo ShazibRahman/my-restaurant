@@ -98,7 +98,7 @@
         <div class="flash err menu-dialog-error" role="alert" hidden></div>
         <div class="form-grid menu-form-grid">
           <div class="field wide">
-            <label for="cat-name">Name</label>
+            <label for="cat-name">Name <span class="required" aria-hidden="true">*</span></label>
             <input class="input" id="cat-name" name="name" maxlength="100" required placeholder="e.g. Main Dish, Dessert, Beverage">
           </div>
           <div class="field">
@@ -138,7 +138,7 @@
         <div class="flash err menu-dialog-error" role="alert" hidden></div>
         <div class="form-grid menu-form-grid">
           <div class="field wide">
-            <label for="new-item-cat">Category</label>
+            <label for="new-item-cat">Category <span class="required" aria-hidden="true">*</span></label>
             <select class="input" id="new-item-cat" name="category_id" required>
               {% for category in menu %}
               <option value="{{ category.id }}">{{ category.name }}{% if not category.is_active %} (hidden){% endif %}</option>
@@ -146,11 +146,11 @@
             </select>
           </div>
           <div class="field">
-            <label for="new-item-name">Name</label>
+            <label for="new-item-name">Name <span class="required" aria-hidden="true">*</span></label>
             <input class="input" id="new-item-name" name="name" maxlength="100" required>
           </div>
           <div class="field">
-            <label for="new-item-price">Price ({{ settings.currency_code }})</label>
+            <label for="new-item-price">Price ({{ settings.currency_code }}) <span class="required" aria-hidden="true">*</span></label>
             <input class="input" id="new-item-price" name="price" inputmode="decimal" required placeholder="e.g. 250.00">
           </div>
           <div class="field wide">
@@ -158,7 +158,7 @@
             <textarea class="input" id="new-item-desc" name="description" maxlength="500" rows="3" placeholder="Optional — a line on what's in it"></textarea>
           </div>
           <div class="field wide">
-            <span class="field-label">Photo</span>
+            <label class="field-label" for="new-item-image">Photo</label>
             <div class="photo-field">
               <div class="photo-preview" data-photo-preview-wrap>
                 <img class="photo-preview-img" data-photo-preview hidden alt="">
@@ -210,7 +210,7 @@
         <div class="flash err menu-dialog-error" role="alert" hidden></div>
         <div class="form-grid menu-form-grid">
           <div class="field wide">
-            <label for="cat-{{ category.id }}-name">Name</label>
+            <label for="cat-{{ category.id }}-name">Name <span class="required" aria-hidden="true">*</span></label>
             <input class="input" id="cat-{{ category.id }}-name" name="name" value="{{ category.name }}" maxlength="100" required>
           </div>
           <div class="field">
@@ -258,7 +258,7 @@
         <div class="flash err menu-dialog-error" role="alert" hidden></div>
         <div class="form-grid menu-form-grid">
           <div class="field wide">
-            <label for="item-{{ item.id }}-category">Category</label>
+            <label for="item-{{ item.id }}-category">Category <span class="required" aria-hidden="true">*</span></label>
             <select class="input" id="item-{{ item.id }}-category" name="category_id" required>
               {% for c in menu %}
               <option value="{{ c.id }}" {% if c.id == item.category_id %}selected{% endif %}>{{ c.name }}{% if not c.is_active %} (hidden){% endif %}</option>
@@ -266,11 +266,11 @@
             </select>
           </div>
           <div class="field">
-            <label for="item-{{ item.id }}-name">Name</label>
+            <label for="item-{{ item.id }}-name">Name <span class="required" aria-hidden="true">*</span></label>
             <input class="input" id="item-{{ item.id }}-name" name="name" value="{{ item.name }}" maxlength="100" required>
           </div>
           <div class="field">
-            <label for="item-{{ item.id }}-price">Price ({{ settings.currency_code }})</label>
+            <label for="item-{{ item.id }}-price">Price ({{ settings.currency_code }}) <span class="required" aria-hidden="true">*</span></label>
             <input class="input" id="item-{{ item.id }}-price" name="price" value="{{ item.price_cents | money }}" inputmode="decimal" required>
           </div>
           <div class="field wide">
@@ -278,7 +278,7 @@
             <textarea class="input" id="item-{{ item.id }}-description" name="description" maxlength="500" rows="3">{{ item.description }}</textarea>
           </div>
           <div class="field wide">
-            <span class="field-label">Photo</span>
+            <label class="field-label" for="item-{{ item.id }}-image">Photo</label>
             <div class="photo-field">
               <div class="photo-preview" data-photo-preview-wrap>
                 <img class="photo-preview-img" data-photo-preview

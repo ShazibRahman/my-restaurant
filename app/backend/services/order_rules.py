@@ -29,6 +29,12 @@ def admin_next_statuses(status: str) -> tuple[str, ...]:
     return tuple(s for s in STATUS_BUTTON_ORDER if s in ALLOWED_TRANSITIONS.get(status, ()))
 
 
+def customer_edit_seconds_remaining(status: str, created_at: int, now: int) -> int | None:
+    if status != PLACED:
+        return None
+    return max(0, created_at + CUSTOMER_EDIT_WINDOW_SECONDS - now)
+
+
 def customer_edit_block(status: str, created_at: int, now: int) -> str | None:
     if status == PLACED and (now - created_at) <= CUSTOMER_EDIT_WINDOW_SECONDS:
         return None

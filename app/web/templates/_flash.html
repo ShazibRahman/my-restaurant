@@ -1,3 +1,3 @@
 {% if info %}<div class="flash info" role="status">{{ info }}</div>{% endif %}
-{% if err %}<div class="flash err" role="alert">{{ err }}</div>{% endif %}
+{% if err %}<div class="flash err" role="alert" id="flash-error" tabindex="-1" data-error-summary>{{ err }}</div>{% endif %}
 {% if ok %}<div class="flash ok" role="status">{{ ok }}</div>{% endif %}

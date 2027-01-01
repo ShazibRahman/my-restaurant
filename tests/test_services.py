@@ -295,6 +295,7 @@ class AnalyticsServiceTests(ServiceTestBase):
         today_cell = next(c for c in cells if c.date_iso == today.isoformat())
         self.assertEqual(today_cell.earnings_cents, 66000)
         self.assertEqual(today_cell.orders_count, 2)
+        self.assertEqual(today_cell.date_label, today.strftime("%A, %d %B %Y"))
         self.assertTrue(today_cell.is_selected)
         self.assertTrue(today_cell.is_today)
         self.assertEqual(an.month_label, today.strftime("%B %Y"))
@@ -921,6 +922,9 @@ class OrderServiceTests(ServiceTestBase):
 
     def test_customer_edit_window_one_minute_change_and_delete(self):
         oid = self._place({self.biryani: 1, self.coke: 2})
+        first_view = self.order_svc.get_customer_orders(self.t_id, 1, "a" * 32).orders[0]
+        self.assertTrue(first_view.can_edit_order)
+        self.assertTrue(0 < first_view.editable_seconds_remaining <= 60)
         self.order_svc.customer_update_items(oid, self.t_id, 1, "a" * 32, {self.biryani: 2, self.coke: 1})
         o = self._order(oid)
         by_id = {i.item_id: i for i in o.lines}
@@ -1271,10 +1275,13 @@ class OrderServiceTests(ServiceTestBase):
         own = self.order_svc.get_customer_orders(self.t_id, 1, "a" * 32)
         self.assertEqual(own.bill_total_cents, 25000 + 4000 + 2000)
         self.assertTrue(all(o.is_owner for o in own.orders))
+        cancelled_view = next(o for o in own.orders if o.id == oid3)
+        self.assertIsNone(cancelled_view.editable_seconds_remaining)
         self.assertTrue(all("session_id" not in o.model_dump() for o in own.orders))
 
         friend = self.order_svc.get_customer_orders(self.t_id, 1, "f" * 32)
         self.assertTrue(all(not o.is_owner and not o.can_edit_order for o in friend.orders))
+        self.assertTrue(all(o.editable_seconds_remaining is None for o in friend.orders))
 
     def test_customer_bill_counts_all_orders_beyond_view_limit(self):
         for _ in range(101):
@@ -1307,6 +1314,10 @@ class OrderServiceTests(ServiceTestBase):
         merged2 = self.order_svc.get_table_receipt(self.t_id, 1)
         self.assertEqual([o.order_id for o in merged2.orders], [oid1, oid2])
         self.assertEqual(merged2.total_cents, 43000)
+        with self.assertRaises(NotFoundError):
+            self.order_svc.get_receipt(oid3)
+        with self.assertRaises(NotFoundError):
+            self.order_svc.get_receipt(oid3, table_id=self.t_id, generation=1)
 
         # past sitting order still retrievable individually by admin after close
         self.order_svc.set_status(oid1, "served")

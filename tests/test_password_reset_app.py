@@ -31,7 +31,7 @@ class PasswordResetAppTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def client(self):
-        client = TestClient(self.app)
+        client = helpers.test_client(self.app)
         self._clients.append(client)
         return client
 
@@ -355,7 +355,7 @@ class PasswordResetAppTests(unittest.TestCase):
 
     def test_token_page_rate_limits_log_stage_view_and_submit(self):
         client = self.client()
-        for _ in range(5):
+        for _ in range(30):
             self.assertEqual(client.get("/admin/reset-password?token=x").status_code, 400)
         with self.assertLogs("restaurant.auth", level="WARNING") as logs:
             view = client.get("/admin/reset-password?token=x")
@@ -383,6 +383,9 @@ class PasswordResetAppTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         self.assertEqual(len(self.sender.sent), 1)
         self.assertIn('id="forgot-cooldown"', first.text)
+        self.assertIn('aria-hidden="true"', first.text)
+        self.assertIn('id="forgot-cooldown-live" role="status"', first.text)
+        self.assertNotIn('id="forgot-cooldown" data-seconds="120" role="status"', first.text)
         self.assertIn('data-seconds="120"', first.text)
         self.assertIn('id="forgot-submit" type="submit" disabled', first.text)
 
@@ -428,7 +431,7 @@ class PasswordResetAppTests(unittest.TestCase):
     def test_email_disabled_hides_link_and_returns_404(self):
         with tempfile.TemporaryDirectory() as other:
             app, _ = helpers.make_app(other, admin_username="owner@example.com")
-            client = TestClient(app)
+            client = helpers.test_client(app)
             try:
                 login_page = client.get("/admin/login").text
                 self.assertNotIn("Forgot password?", login_page)
@@ -461,7 +464,7 @@ class PasswordResetAppTests(unittest.TestCase):
                 )
                 try:
                     self.assertIsNone(app.state.email_sender)
-                    client = TestClient(app)
+                    client = helpers.test_client(app)
                     try:
                         self.assertNotIn("Forgot password?", client.get("/admin/login").text)
                         self.assertEqual(client.get("/admin/forgot-password").status_code, 404)
@@ -486,7 +489,7 @@ class PasswordResetAppTests(unittest.TestCase):
             app1, _ = helpers.make_app(other, admin_username="owner")
             app1.state.database.dispose()
             app2, _ = helpers.make_app(other, admin_username="owner@example.com")
-            client = TestClient(app2)
+            client = helpers.test_client(app2)
             try:
                 with app2.state.database.new_session() as session:
                     user = session.query(AdminUser).one()

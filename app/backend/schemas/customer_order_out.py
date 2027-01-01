@@ -10,5 +10,6 @@ class CustomerOrderOut(OutModel):
     created_at: int
     is_owner: bool
     can_edit_order: bool
+    editable_seconds_remaining: int | None = None
     lines: list[OrderLineOut]
     staff_note: str | None = None

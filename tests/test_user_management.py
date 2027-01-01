@@ -211,6 +211,26 @@ class UserManagementServiceTests(unittest.TestCase):
         self.assertEqual(enabled.status, "active")
         self.assertIsNone(token)
 
+    def test_list_users_exposes_self_and_manage_scope_flags(self):
+        actor_perms = ["orders:view", "users:view", "users:edit"]
+        helpers.seed_staff(self.app, "staff@example.com", actor_perms, role_name="Actor")
+        low_ids = helpers.seed_staff(self.app, "low@example.com", ["orders:view"], role_name="Low")
+        high_ids = helpers.seed_staff(
+            self.app, "high@example.com", ["orders:view", "settings:edit"], role_name="High",
+        )
+        actor = self._actor_from_repo(email="staff@example.com")
+        listed = {user.username: user for user in self.users.list_users(actor)}
+        self.assertTrue(listed["staff@example.com"].is_self)
+        self.assertFalse(listed["staff@example.com"].can_manage)
+        self.assertTrue(listed["low@example.com"].can_manage)
+        self.assertFalse(listed["high@example.com"].can_manage)
+        self.assertFalse(listed["owner@example.com"].is_self)
+        self.assertFalse(listed["owner@example.com"].can_manage)
+        payload = StaffUserIn(name="Target", username="low@example.com", role_id=low_ids["role_id"])
+        for blocked_id in (actor.id, high_ids["user_id"], self.super.id):
+            with self.assertRaises(ForbiddenError):
+                self.users.update_user(actor, blocked_id, payload)
+
     def test_delegation_blocks_escalation_self_and_super_admin(self):
         low_perms = ["orders:view", "users:view", "users:create", "users:edit",
                      "users:enable", "users:disable", "users:delete"]
@@ -283,7 +303,7 @@ class UserRoutesTests(unittest.TestCase):
             self.tmp.name, admin_username="owner@example.com",
             email_sender=self.sender, public_base_url="http://testserver",
         )
-        self.client = TestClient(self.app)
+        self.client = helpers.test_client(self.app)
         helpers.login_admin(self.client, username="owner@example.com")
 
     def tearDown(self):
@@ -294,7 +314,7 @@ class UserRoutesTests(unittest.TestCase):
     def test_password_change_is_super_admin_only(self):
         self.assertIn("Account security", self.client.get("/admin/settings").text)
         helpers.seed_staff(self.app, "settings@example.com", ["settings:view"])
-        staff = TestClient(self.app)
+        staff = helpers.test_client(self.app)
         try:
             helpers.login_admin(staff, username="settings@example.com", password="s3cretpass")
             page = staff.get("/admin/settings")
@@ -321,7 +341,7 @@ class UserRoutesTests(unittest.TestCase):
         self.assertIn("Sign out of owner@example.com", blocked.text)
         self.assertEqual(self.client.get("/admin/users").status_code, 200)
         # The second account itself is not disabled; it can sign in on its own browser.
-        other = TestClient(self.app)
+        other = helpers.test_client(self.app)
         try:
             login = other.post("/admin/login", data={
                 "username": "second@example.com", "password": "s3cretpass",
@@ -365,6 +385,7 @@ class UserRoutesTests(unittest.TestCase):
         self.assertNotIn(f'/users/{pending["user_id"]}/enable', page)
         self.assertIn('title="Configure email to enable this user"', page)
         self.assertIn('aria-label="Cannot enable pending@example.com: configure email first"', page)
+        self.assertIn("Configure email to enable", page)
         self.assertIn(f'/users/{initialized_disabled["user_id"]}/enable', page)
         self.assertNotIn(f'/users/{active["user_id"]}/reset-password', page)
         self.assertIn("Send password reset", page)
@@ -372,6 +393,37 @@ class UserRoutesTests(unittest.TestCase):
             'title="Password reset email is unavailable — configure SMTP and PUBLIC_BASE_URL"',
             page,
         )
+
+    def test_users_page_shows_self_out_of_scope_and_only_manageable_actions(self):
+        manager_ids = helpers.seed_staff(
+            self.app, "manager@example.com",
+            ["orders:view", "users:view", "users:edit", "users:delete",
+             "users:enable", "users:disable"],
+            role_name="Manager",
+        )
+        low_ids = helpers.seed_staff(self.app, "low@example.com", ["orders:view"], role_name="Low")
+        high_ids = helpers.seed_staff(
+            self.app, "high@example.com", ["orders:view", "settings:edit"],
+            role_name="High",
+        )
+        staff = helpers.test_client(self.app)
+        try:
+            self.assertEqual(staff.post("/admin/login", data={
+                "username": "manager@example.com", "password": "s3cretpass",
+            }, follow_redirects=False).status_code, 303)
+            page = staff.get("/admin/users")
+            self.assertEqual(page.status_code, 200)
+            html = page.text
+            self.assertIn("Your account", html)
+            self.assertIn("Out of scope", html)
+            self.assertIn("Protected", html)
+            self.assertIn(f'action="/admin/users/{low_ids["user_id"]}/delete"', html)
+            for hidden_id in (manager_ids["user_id"], high_ids["user_id"]):
+                self.assertNotIn(f'action="/admin/users/{hidden_id}/delete"', html)
+                self.assertNotIn(f'action="/admin/users/{hidden_id}/update"', html)
+            self.assertNotIn('action="/admin/users/1/delete"', html)
+        finally:
+            staff.close()
 
     def test_http_enable_cooldown_blocks_second_email(self):
         self.client.post("/admin/roles", data={
@@ -412,7 +464,11 @@ class UserRoutesTests(unittest.TestCase):
                 uid = AdminUserRepository(session).get_by_username("retry@example.com").id
         self.sender.fail = RuntimeError("smtp down")
         self.client.post(f"/admin/users/{uid}/enable", follow_redirects=False)
-        self.client.post(f"/admin/users/{uid}/disable", follow_redirects=False)
+        with self.app.state.database.new_session() as session:
+            with session.begin():
+                user = AdminUserRepository(session).get_by_username("retry@example.com")
+                self.assertFalse(user.is_active)
+                self.assertIsNone(user.password_initialized_at)
         self.sender.fail = None
         retry = self.client.post(f"/admin/users/{uid}/enable", follow_redirects=False)
         self.assertEqual(retry.status_code, 303)
@@ -445,7 +501,7 @@ class UserRoutesTests(unittest.TestCase):
         self.assertIsNotNone(match)
         token = match.group(1)
 
-        anon = TestClient(self.app)
+        anon = helpers.test_client(self.app)
         try:
             self.assertEqual(anon.post("/admin/reset-password", data={
                 "token": token, "new_password": "newpass123", "confirm_password": "newpass123",
@@ -460,7 +516,7 @@ class UserRoutesTests(unittest.TestCase):
         self.assertEqual(self.client.post("/admin/users/1/reset-password",
                                           follow_redirects=False).status_code, 403)
 
-        staff = TestClient(self.app)
+        staff = helpers.test_client(self.app)
         try:
             helpers.login_admin(staff, username="asha@example.com", password="newpass123")
             self.assertEqual(staff.get("/admin/roles", follow_redirects=False).status_code, 403)

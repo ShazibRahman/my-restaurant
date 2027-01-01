@@ -200,11 +200,11 @@ class RedisAppIntegrationTests(unittest.TestCase):
         app1 = self.make(env, subdir="ref1")
         app2 = self.make(env, subdir="ref2")
         self.assertEqual(RedisClient.reference_count(), 2)
-        with TestClient(app1):
+        with helpers.test_client(app1):
             pass
         self.assertIsNotNone(RedisClient._client)
         self.assertEqual(RedisClient.reference_count(), 1)
-        with TestClient(app2):
+        with helpers.test_client(app2):
             pass
         self.assertIsNone(RedisClient._client)
 
@@ -281,7 +281,7 @@ class RedisAppIntegrationTests(unittest.TestCase):
         try:
             env = self.env(REDIS_URL=server.url)
             app = self.make(env)
-            client = TestClient(app)
+            client = helpers.test_client(app)
             self.clients.append(client)
             self.assertEqual(client.get("/").status_code, 200)
             server._terminate()
@@ -295,7 +295,7 @@ class RedisAppIntegrationTests(unittest.TestCase):
     def test_route_failure_returns_503_not_swallowed(self):
         env = self.env()
         app = self.make(env)
-        client = TestClient(app)
+        client = helpers.test_client(app)
         self.clients.append(client)
         app.state.request_limiter = RequestLimiter(limit=1000, write_limit=1000)
         client.post("/admin/login", data={"username": "admin", "password": "wrong"})
@@ -323,9 +323,9 @@ class RedisAppIntegrationTests(unittest.TestCase):
             env, subdir="reset", email_sender=sender,
             admin_username="owner@example.com", public_base_url="http://testserver",
         )
-        client = TestClient(app)
+        client = helpers.test_client(app)
         self.clients.append(client)
-        admin = TestClient(app)
+        admin = helpers.test_client(app)
         self.clients.append(admin)
         helpers.login_admin(admin, username="owner@example.com", password="s3cretpass")
         app.state.rate_limiter = BrokenRateLimiter()
@@ -347,7 +347,7 @@ class RedisAppIntegrationTests(unittest.TestCase):
             with mock.patch.dict(os.environ, env, clear=True):
                 app, _ = helpers.make_app(self.tmp.name)
             self.apps.append(app)
-            with TestClient(app):
+            with helpers.test_client(app):
                 pass
             self.assertIsNone(RedisClient._client)
         finally:

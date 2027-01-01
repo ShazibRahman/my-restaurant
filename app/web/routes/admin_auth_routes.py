@@ -123,7 +123,7 @@ def logout(request: Request, session: DbSession, auth: AdminAuthSvc):
         auth.bump_session_version(admin.id)
         logger.info("%s - logout user=%r", request.client.host if request.client else "unknown", admin.username)
     response = RedirectResponse(admin_url(request, "/login"), status_code=303)
-    AdminSession.clear(response)
+    AdminSession.clear(request, response)
     return response
 
 
@@ -132,7 +132,7 @@ def logout_all(request: Request, ctx: AdminCtx, auth: AdminAuthSvc):
     auth.bump_session_version(ctx.admin.id)
     logger.info("%s - logout_all user=%r", request.client.host if request.client else "unknown", ctx.admin.username)
     response = RedirectResponse(admin_url(request, "/login"), status_code=303)
-    AdminSession.clear(response)
+    AdminSession.clear(request, response)
     return response
 
 

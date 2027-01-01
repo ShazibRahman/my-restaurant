@@ -182,7 +182,9 @@ class AnalyticsService:
         while d < m_next:
             earnings, count = per_day.get(d, (0, 0))
             cells.append(AnalyticsDayOut(
-                day=d.day, date_iso=d.isoformat(), earnings_cents=earnings, orders_count=count,
+                day=d.day, date_iso=d.isoformat(),
+                date_label=d.strftime("%A, %d %B %Y"),
+                earnings_cents=earnings, orders_count=count,
                 is_selected=d == selected, is_today=d == today,
             ))
             d += timedelta(days=1)

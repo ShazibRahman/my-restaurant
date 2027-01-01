@@ -69,7 +69,10 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         cache_control = None if exempt else "no-store"
         content_length = request.headers.get("content-length")
         if content_length is not None:
-            too_large = content_length.isdigit() and int(content_length) > MAX_REQUEST_BODY_BYTES
+            too_large = (
+                content_length.isascii() and content_length.isdigit()
+                and int(content_length) > MAX_REQUEST_BODY_BYTES
+            )
             if too_large:
                 logger.warning(
                     "%s - request_too_large method=%s path=%r content_length=%s",
@@ -107,23 +110,32 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
             return _unavailable_plain_response(cache_control=cache_control)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin") or request.headers.get("referer")
-            if origin:
-                origin_netloc = urlsplit(origin).netloc.lower()
-                trusted = {request.url.netloc.lower()}
-                base = getattr(request.app.state, "public_base_url", "")
-                if base:
-                    base_netloc = urlsplit(base).netloc.lower()
-                    if base_netloc:
-                        trusted.add(base_netloc)
-                if origin_netloc not in trusted:
-                    logger.warning(
-                        "%s - csrf_blocked method=%s path=%r origin=%r",
-                        client_ip, request.method, log_path, origin_netloc,
-                    )
-                    return _security_headers(
-                        PlainTextResponse("Cross-site request blocked.", status_code=403),
-                        cache_control=cache_control,
-                    )
+            if not origin:
+                logger.warning(
+                    "%s - csrf_blocked method=%s path=%r origin=missing",
+                    client_ip, request.method, log_path,
+                )
+                return _security_headers(
+                    PlainTextResponse("Cross-site request blocked.", status_code=403),
+                    cache_control=cache_control,
+                )
+            parsed = urlsplit(origin)
+            origin_netloc = parsed.netloc.lower()
+            trusted = {(request.url.scheme.lower(), request.url.netloc.lower())}
+            base = getattr(request.app.state, "public_base_url", "")
+            if base:
+                parsed_base = urlsplit(base)
+                if parsed_base.netloc:
+                    trusted.add((parsed_base.scheme.lower(), parsed_base.netloc.lower()))
+            if (parsed.scheme.lower(), origin_netloc) not in trusted:
+                logger.warning(
+                    "%s - csrf_blocked method=%s path=%r origin=%r",
+                    client_ip, request.method, log_path, origin_netloc,
+                )
+                return _security_headers(
+                    PlainTextResponse("Cross-site request blocked.", status_code=403),
+                    cache_control=cache_control,
+                )
         response = await call_next(request)
         if response.status_code == 404 and bot_blocker is not None and not exempt:
             try:
@@ -147,7 +159,15 @@ def install_edge_policy(app: FastAPI, *, s3_origins: list[str]) -> None:
         return _security_headers(response, cache_control=cache_control)
 
     def _error_page(request: Request, status_code: int, message: str):
-        return render(request, "error.html", {"message": message}, status_code=status_code)
+        admin_path = getattr(request.app.state, "admin_path", "")
+        path = request.url.path
+        in_admin = bool(admin_path) and (path == admin_path or path.startswith(admin_path + "/"))
+        is_admin_root = path.rstrip("/") == admin_path.rstrip("/")
+        return render(request, "error.html", {
+            "message": message,
+            "error_home_url": (admin_path + "/login") if in_admin and is_admin_root else (admin_path if in_admin else "/"),
+            "error_home_label": "Back to admin" if in_admin else "Back to start",
+        }, status_code=status_code)
 
     @app.exception_handler(RateLimitUnavailableError)
     async def rate_limit_unavailable_handler(request: Request, exc: RateLimitUnavailableError):

@@ -34,7 +34,7 @@ def deliver_account_email(app, to: str, raw_token: str, purpose: str,
             with app.state.database.new_session() as session:
                 AccountTokenService(
                     session, config=app.state.account_token_config,
-                ).delete_token(raw_token)
+                ).delete_token(raw_token, rollback_activation=purpose == "activation")
             logger.info(
                 "%s_token_cleanup_succeeded to=%r purpose=%s stage=cleanup",
                 prefix, to, purpose,

@@ -158,8 +158,20 @@ class RedisJobLockTests(unittest.TestCase):
         time.sleep(0.5)
         self.assertTrue(second.acquire("job"))
         first.release("job")
-        self.assertEqual(self.client.get("app:job"), second._tokens["job"])
+        self.assertEqual(self.client.get("app:job"), second._tokens["job"][-1])
         second.release("job")
+        self.assertFalse(self.client.exists("app:job"))
+
+    def test_same_instance_stale_release_does_not_drop_newer_lease(self):
+        lock = RedisJobLock(self.client, prefix="app:", ttl_seconds=0.3)
+        self.assertTrue(lock.acquire("job"))
+        time.sleep(0.5)
+        self.assertTrue(lock.acquire("job"))
+        self.assertEqual(len(lock._tokens["job"]), 2)
+        lock.release("job")
+        self.assertTrue(self.client.exists("app:job"))
+        self.assertEqual(self.client.get("app:job"), lock._tokens["job"][-1])
+        lock.release("job")
         self.assertFalse(self.client.exists("app:job"))
 
     def test_expired_lock_can_be_acquired(self):
