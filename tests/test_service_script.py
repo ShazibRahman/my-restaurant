@@ -158,6 +158,52 @@ class ServiceScriptTests(unittest.TestCase):
     def test_service_command_disables_uvicorn_server_header(self):
         self.assertIn("--no-server-header", (ROOT / "scripts/service.sh").read_text(encoding="utf-8"))
 
+    def test_start_status_stop_with_fake_uvicorn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_root = Path(tmp)
+            scripts = temp_root / "scripts"
+            scripts.mkdir()
+            script = scripts / "service.sh"
+            script.write_text((ROOT / "scripts/service.sh").read_text(encoding="utf-8"), encoding="utf-8")
+            uvicorn = temp_root / ".venv" / "bin" / "uvicorn"
+            uvicorn.parent.mkdir(parents=True)
+            uvicorn.write_text(
+                "#!/bin/sh\n"
+                "echo fake-uvicorn-started\n"
+                "while true; do sleep 1; done\n",
+                encoding="utf-8",
+            )
+            uvicorn.chmod(0o755)
+            env = {
+                **os.environ,
+                "UVICORN_WORKERS": "1",
+                "RATE_LIMIT_BACKEND": "memory",
+            }
+            env.pop("FORWARDED_ALLOW_IPS", None)
+            try:
+                started = subprocess.run(
+                    ["bash", str(script), "start"],
+                    cwd=temp_root, capture_output=True, text=True, env=env, timeout=15,
+                )
+                self.assertEqual(started.returncode, 0, started.stderr)
+                self.assertIn("started", started.stdout)
+                status = subprocess.run(
+                    ["bash", str(script), "status"],
+                    cwd=temp_root, capture_output=True, text=True, env=env, timeout=15,
+                )
+                self.assertEqual(status.returncode, 0, status.stderr)
+                self.assertIn("running", status.stdout)
+                log = temp_root / "data" / "logs" / "startup.log"
+                self.assertIn("fake-uvicorn-started", log.read_text(encoding="utf-8"))
+                self.assertEqual(os.stat(log).st_mode & 0o777, 0o600)
+            finally:
+                stopped = subprocess.run(
+                    ["bash", str(script), "stop"],
+                    cwd=temp_root, capture_output=True, text=True, env=env, timeout=15,
+                )
+            self.assertEqual(stopped.returncode, 0, stopped.stderr)
+            self.assertIn("stopped", stopped.stdout)
+
     def test_watchdog_identity_rejects_decoy_and_rotates_startup_log(self):
         script = ROOT / "scripts/service.sh"
         with tempfile.TemporaryDirectory() as tmp:
